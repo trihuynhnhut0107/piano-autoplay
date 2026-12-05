@@ -1,508 +1,1286 @@
 <!doctype html>
 <html lang="vi">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Piano Autoplay</title>
-<style>
-  :root { --bg:#faf8f5; --fg:#222; --muted:#777; --chip:#e9e4dc; --hot:#d9480f; --line:#ddd; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#1b1b1d; --fg:#eee; --muted:#999; --chip:#33302c; --hot:#ff8a4c; --line:#333; } }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }
-  main { max-width: 860px; margin: 0 auto; padding: 16px; }
-  h1 { font-size: 1.3rem; margin: 0 0 12px; }
-  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
-  input, select, button, textarea { font:inherit; color:inherit; background:transparent; border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
-  input[type=url] { flex:1; min-width: 200px; }
-  #version { max-width: 100%; }
-  input[type=number] { width: 80px; }
-  textarea { width:100%; height:60vh; min-height:160px; resize: vertical; font-family: ui-monospace, monospace; font-size: 14px; line-height: 1.6; }
-  /* wide screens: the editor docks as a full-height panel on the left, song stays on the right */
-  @media (min-width: 1100px) {
-    #pasteBox[open] { position: fixed; left: 0; top: 0; bottom: 0; width: 420px; margin: 0; padding: 16px;
-                      border-right: 1px solid var(--line); background: var(--bg); z-index: 3; }
-    /* <details> wraps its content in an internal box, so flex can't stretch the textarea; size it explicitly */
-    #pasteBox[open] textarea { height: calc(100vh - 110px); resize: none; }
-    body:has(#pasteBox[open]) main { margin-left: 436px; }
-  }
-  button { cursor:pointer; }
-  button.primary { background:var(--hot); border-color:var(--hot); color:#fff; }
-  details { margin-bottom: 12px; }
-  .status { color:var(--muted); font-size: 14px; }
-  #sheet { border-top:1px solid var(--line); padding-top:12px; white-space: pre-wrap; line-height: 2.1; }
-  .chip { display:inline-block; background:var(--chip); border-radius:6px; padding:2px 10px; margin:0 3px; font-weight:600; cursor:pointer; line-height:1.6;
-          user-select:none; -webkit-user-select:none; touch-action:manipulation; min-width:2.5em; text-align:center; }
-  .chip.now { background:var(--hot); color:#fff; }
-  .chip.down { transform: scale(0.94); outline: 2px solid var(--hot); }
-  .editing .chip { cursor: grab; outline: 1px dashed var(--muted); }
-  .editing .chip.dragging { opacity: 0.4; }
-  #edit.on { background: var(--hot); border-color: var(--hot); color: #fff; }
-  #dropMark { position: fixed; width: 3px; background: var(--hot); border-radius: 2px; pointer-events: none; display: none; z-index: 5; }
-  .bar { position: sticky; top:0; background:var(--bg); padding:8px 0; z-index:1; }
-  label { display:inline-flex; gap:6px; align-items:center; }
-  /* vertical progress bar on the right edge: top = start of song, drag to seek */
-  #seek { position: fixed; right: 12px; top: 15vh; height: 70vh; width: 28px; margin: 0; padding: 0; border: 0;
-          writing-mode: vertical-lr; accent-color: var(--hot); cursor: grab; z-index: 2; }
-  #seekLabel { position: fixed; right: 4px; top: calc(85vh + 6px); font-size: 12px; color: var(--muted); width: 44px; text-align: center; }
-  main { padding-right: 48px; }
-  .big { font-size: 1.6rem; font-weight: 700; min-width: 4ch; }
-</style>
-</head>
-<body>
-<main>
-  <h1>Piano Autoplay</h1>
-
-  <div class="row">
-    <input type="url" id="url" placeholder="https://hopamchuan.com/song/…">
-    <button id="load">Load link</button>
-    <select id="version" hidden title="Other versions of this song"></select>
-  </div>
-  <details id="pasteBox">
-    <summary>…or paste lyrics with [chords]</summary>
-    <textarea id="text" placeholder="[G] Ngày thay [C/G] đêm, vội [G] trôi giấc [D/F#] mơ êm [Em7] đềm"></textarea>
-    <div class="row"><button id="parse">Use text</button></div>
-  </details>
-  <p class="status">Manual mode (when stopped): press a chord to play it, hold to sustain, tap for one beat. Or hold <b>Space</b> to play the highlighted chord; releasing moves to the next one.</p>
-  <p class="status" id="status">Tip: drag this to your bookmarks bar, then click it on a hopamchuan song page to copy the song:
-    <a id="bm" href="#">📋 Copy chords</a></p>
-
-  <div class="bar">
-    <div class="row">
-      <button class="primary" id="play">▶ Play</button>
-      <button id="top" title="Play from the top">⤒ From top</button>
-      <button id="prev" title="Left arrow">⏮</button>
-      <button id="next" title="Space / right arrow">⏭ Next</button>
-      <span class="big" id="now">–</span>
-      <span class="status" id="upnext"></span>
-    </div>
-    <div class="row">
-      <label>BPM <input type="number" id="bpm" value="72" min="30" max="220"></label>
-      <label>Beats/chord <select id="beats"><option>2</option><option selected>4</option><option>8</option></select></label>
-      <label>Style <select id="style">
-        <option value="block" selected>Block</option><option value="ballad">Ballad</option><option value="arpeggio">Arpeggio</option>
-      </select></label>
-      <label>Transpose <button id="down">−</button><span id="tr">0</span><button id="up">+</button></label>
-      <label><input type="checkbox" id="auto" checked> Auto-advance</label>
-      <button id="edit" title="Drag chords to move them; hold Option/Alt while dropping to duplicate; double-click to rename or delete">✎ Edit chords</button>
-      <button id="undo" hidden title="Cmd/Ctrl+Z">↶ Undo</button>
-    </div>
-  </div>
-
-  <p class="status" id="editHelp" hidden>Editing: drag a chord to move it · hold <b>Option/Alt</b> while dropping to duplicate · double-click to rename (empty = delete)</p>
-  <div id="sheet"></div>
-  <div id="dropMark"></div>
-  <input type="range" id="seek" min="0" max="0" value="0" step="1" aria-label="Song position">
-  <span id="seekLabel"></span>
-</main>
-
-<script src="https://unpkg.com/tone@14.7.77/build/Tone.js"></script>
-<script type="module">
-import { parseChord, parseSong, snapToWordGap, songText, voicing } from './chords.js';
-
-const $ = (id) => document.getElementById(id);
-const status = (t) => ($('status').textContent = t);
-
-// --- bookmarklet: copies the song's lines (with [chords]) from a hopamchuan page
-$('bm').href = 'javascript:' + encodeURIComponent(`(()=>{const l=[...document.querySelectorAll('#song-lyric .chord_lyric_line')].map(d=>d.textContent).join('\\n');if(!l)return alert('No chords found on this page');navigator.clipboard.writeText(l).then(()=>alert('Copied! Paste it into Piano Autoplay.'))})()`);
-
-// --- piano
-const urls = {};
-for (let o = 1; o <= 7; o++) for (const [n, f] of [['C', 'C'], ['D#', 'Ds'], ['F#', 'Fs'], ['A', 'A']]) urls[n + o] = f + o + '.mp3';
-const reverb = new Tone.Reverb({ decay: 2.5, wet: 0.2 }).toDestination();
-const piano = new Tone.Sampler({ urls, release: 1.2, baseUrl: 'https://tonejs.github.io/audio/salamander/' }).connect(reverb);
-const note = (m) => Tone.Frequency(m, 'midi').toNote();
-const hit = (midis, dur, time, vel = 0.7) => piano.triggerAttackRelease(midis.map(note), dur, time, vel);
-
-// One call per eighth note; s = eighth-note index within the current chord.
-function playStep(c, s, time) {
-  const { bass, tones } = voicing(c);
-  const style = $('style').value;
-  if (style === 'block') {
-    const len = +$('beats').value * 2; // eighths per chord
-    if (s % len === 0) hit([bass, ...tones], (len / 2) * Tone.Time('4n').toSeconds(), time, 0.7); // one strike, held for the whole chord
-  } else if (style === 'arpeggio') {
-    const up = tones.length > 3 ? tones.slice(0, 4) : [...tones, tones[0] + 12];
-    const p = [bass, up[0], up[1], up[2], up[3], up[2], up[1], up[0]];
-    hit([p[s % 8]], s % 8 === 0 ? '2n' : '4n', time, s % 8 === 0 ? 0.75 : 0.5);
-  } else { // ballad: bass on 1 & 3 (root, then fifth), chord on the "and"s
-    if (s % 4 === 0) hit([s % 8 === 0 ? bass : bass + 7], '4n', time, 0.75);
-    else if (s % 4 === 2) hit(tones, '8n', time, 0.5);
-    else if (s % 4 === 3) hit(tones, '8n', time, 0.35);
-  }
-}
-
-// --- state
-let song = { lines: [], chords: [] }, idx = 0, step = 0, transpose = 0, playing = false;
-const chordAt = (i) => parseChord(song.chords[i] ?? '', transpose);
-
-function render() {
-  const sheet = $('sheet');
-  sheet.textContent = '';
-  song.lines.forEach((line, l) => {
-    if (line[0]?.meta) return; // the "Tone [X]" line: shown in the status, not the sheet
-    const div = document.createElement('div');
-    div.dataset.l = l;
-    line.forEach((seg, k) => {
-      const el = document.createElement('span');
-      el.dataset.l = l; el.dataset.s = k;
-      if (seg.chord === undefined) el.textContent = seg.text;
-      else {
-        el.className = 'chip';
-        el.dataset.i = seg.chord;
-        el.draggable = editing;
-        el.textContent = chordAt(seg.chord)?.name ?? song.chords[seg.chord];
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Piano Autoplay</title>
+    <style>
+      :root {
+        --bg: #faf8f5;
+        --fg: #222;
+        --muted: #777;
+        --chip: #e9e4dc;
+        --hot: #d9480f;
+        --line: #ddd;
       }
-      div.append(el);
-    });
-    if (!div.textContent) div.append('\u00a0');
-    sheet.append(div);
-  });
-  highlight();
-  save();
-}
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #1b1b1d;
+          --fg: #eee;
+          --muted: #999;
+          --chip: #33302c;
+          --hot: #ff8a4c;
+          --line: #333;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 16px;
+      }
+      h1 {
+        font-size: 1.3rem;
+        margin: 0 0 12px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        margin-bottom: 10px;
+      }
+      input,
+      select,
+      button,
+      textarea {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 6px 10px;
+      }
+      input[type="url"] {
+        flex: 1;
+        min-width: 200px;
+      }
+      #version {
+        max-width: 100%;
+      }
+      input[type="number"] {
+        width: 80px;
+      }
+      textarea {
+        width: 100%;
+        height: 60vh;
+        min-height: 160px;
+        resize: vertical;
+        font-family: ui-monospace, monospace;
+        font-size: 14px;
+        line-height: 1.6;
+      }
+      /* wide screens: the editor docks as a full-height panel on the left, song stays on the right */
+      @media (min-width: 1100px) {
+        #pasteBox[open] {
+          position: fixed;
+          left: 0;
+          top: 0;
+          bottom: 0;
+          width: 420px;
+          margin: 0;
+          padding: 16px;
+          border-right: 1px solid var(--line);
+          background: var(--bg);
+          z-index: 3;
+        }
+        /* <details> wraps its content in an internal box, so flex can't stretch the textarea; size it explicitly */
+        #pasteBox[open] textarea {
+          height: calc(100vh - 110px);
+          resize: none;
+        }
+        body:has(#pasteBox[open]) main {
+          margin-left: 436px;
+        }
+      }
+      button {
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--hot);
+        border-color: var(--hot);
+        color: #fff;
+      }
+      details {
+        margin-bottom: 12px;
+      }
+      .status {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      #sheet {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+        white-space: pre-wrap;
+        line-height: 2.1;
+      }
+      .chip {
+        display: inline-block;
+        background: var(--chip);
+        border-radius: 6px;
+        padding: 2px 10px;
+        margin: 0 3px;
+        font-weight: 600;
+        cursor: pointer;
+        line-height: 1.6;
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: manipulation;
+        min-width: 2.5em;
+        text-align: center;
+      }
+      .chip::after {
+        /* chord length in beats, so wrong placements are visible before playing */
+        content: attr(data-beats);
+        font-size: 0.65em;
+        font-weight: 400;
+        opacity: 0.6;
+        vertical-align: super;
+        margin-left: 2px;
+      }
+      .chip.now {
+        background: var(--hot);
+        color: #fff;
+      }
+      .chip.down {
+        transform: scale(0.94);
+        outline: 2px solid var(--hot);
+      }
+      .editing .chip {
+        cursor: grab;
+        outline: 1px dashed var(--muted);
+      }
+      .editing .chip.dragging {
+        opacity: 0.4;
+      }
+      #edit.on {
+        background: var(--hot);
+        border-color: var(--hot);
+        color: #fff;
+      }
+      #bpmPanel {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 12px;
+        margin-bottom: 12px;
+      }
+      #bpmPanel input[type="search"] {
+        flex: 1;
+        min-width: 200px;
+      }
+      .hit {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        padding: 4px 0;
+        border-top: 1px solid var(--line);
+      }
+      .hit img {
+        width: 40px;
+        height: 40px;
+        border-radius: 4px;
+        flex: none;
+      }
+      .hit .name {
+        flex: 1;
+        min-width: 0;
+        font-size: 14px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .hit .src {
+        font-size: 11px;
+        color: var(--muted);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 0 4px;
+      }
+      .hit .res {
+        min-width: 90px;
+        text-align: right;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      #bpmSummary b {
+        color: var(--hot);
+      }
+      #dropMark {
+        position: fixed;
+        width: 3px;
+        background: var(--hot);
+        border-radius: 2px;
+        pointer-events: none;
+        display: none;
+        z-index: 5;
+      }
+      .bar {
+        position: sticky;
+        top: 0;
+        background: var(--bg);
+        padding: 8px 0;
+        z-index: 1;
+      }
+      label {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      /* vertical progress bar on the right edge: top = start of song, drag to seek */
+      #seek {
+        position: fixed;
+        right: 12px;
+        top: 15vh;
+        height: 70vh;
+        width: 28px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        writing-mode: vertical-lr;
+        accent-color: var(--hot);
+        cursor: grab;
+        z-index: 2;
+      }
+      #seekLabel {
+        position: fixed;
+        right: 4px;
+        top: calc(85vh + 6px);
+        font-size: 12px;
+        color: var(--muted);
+        width: 44px;
+        text-align: center;
+      }
+      main {
+        padding-right: 48px;
+      }
+      .big {
+        font-size: 1.6rem;
+        font-weight: 700;
+        min-width: 4ch;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Piano Autoplay</h1>
 
-// --- persistence: the current song (incl. edits) survives a reload.
-// ponytail: one slot in localStorage, per-browser only; loading another song replaces it. Song library / sync = later.
-const SAVE_KEY = 'piano-autoplay:current';
-function save() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ text: $('text').value, url: $('url').value, title, transpose })); } catch {}
-}
+      <div class="row">
+        <input
+          type="url"
+          id="url"
+          placeholder="https://hopamchuan.com/song/…"
+        />
+        <button id="load">Load link</button>
+        <select
+          id="version"
+          hidden
+          title="Other versions of this song"
+        ></select>
+      </div>
+      <details id="pasteBox">
+        <summary>…or paste lyrics with [chords]</summary>
+        <textarea
+          id="text"
+          placeholder="[G] Ngày thay [C/G] đêm, vội [G] trôi giấc [D/F#] mơ êm [Em7] đềm"
+        ></textarea>
+        <div class="row"><button id="parse">Use text</button></div>
+      </details>
+      <p class="status">
+        Manual mode (when stopped): press a chord to play it, hold to sustain,
+        tap for one beat. Or hold <b>Space</b> to play the highlighted chord;
+        releasing moves to the next one.
+      </p>
+      <p class="status" id="status">
+        Tip: drag this to your bookmarks bar, then click it on a hopamchuan song
+        page to copy the song: <a id="bm" href="#">📋 Copy chords</a>
+      </p>
 
-function highlight(scroll = playing) {
-  document.querySelectorAll('.chip.now').forEach((e) => e.classList.remove('now'));
-  const el = document.querySelector(`.chip[data-i="${idx}"]`);
-  el?.classList.add('now');
-  if (scroll) el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  $('seek').max = Math.max(song.chords.length - 1, 0);
-  if (!seeking) $('seek').value = idx;
-  $('seekLabel').textContent = song.chords.length ? `${idx + 1}/${song.chords.length}` : '';
-  $('now').textContent = chordAt(idx)?.name ?? '–';
-  const nx = [1, 2, 3].map((k) => chordAt(idx + k)?.name).filter(Boolean);
-  $('upnext').textContent = nx.length ? 'next: ' + nx.join('  ') : '';
-}
+      <div class="bar">
+        <div class="row">
+          <button class="primary" id="play">▶ Play</button>
+          <button id="top" title="Play from the top">⤒ From top</button>
+          <button id="prev" title="Left arrow">⏮</button>
+          <button id="next" title="Space / right arrow">⏭ Next</button>
+          <span class="big" id="now">–</span>
+          <span class="status" id="upnext"></span>
+        </div>
+        <div class="row">
+          <label
+            >BPM <input type="number" id="bpm" value="72" min="30" max="220"
+          /></label>
+          <button
+            id="bpmOpen"
+            title="Detect the tempo from a 30s sample of the original recording"
+          >
+            🎯 Find BPM
+          </button>
+          <label
+            >Timing
+            <select
+              id="timing"
+              title="Fit lyrics: each chord lasts as long as the words sung over it, snapped to bars (docs/chord-timing.md). Even: every chord the same length."
+            >
+              <option value="fit" selected>Fit lyrics (auto)</option>
+              <option value="fit1">Fit · 1 bar/line</option>
+              <option value="fit2">Fit · 2 bars/line</option>
+              <option value="fit4">Fit · 4 bars/line</option>
+              <option value="e2">Even · 2 beats</option>
+              <option value="e4">Even · 4 beats</option>
+              <option value="e8">Even · 8 beats</option>
+            </select></label
+          >
+          <label
+            >Style
+            <select id="style">
+              <option value="block" selected>Block</option>
+              <option value="ballad">Ballad</option>
+              <option value="arpeggio">Arpeggio</option>
+            </select></label
+          >
+          <label
+            >Transpose <button id="down">−</button><span id="tr">0</span
+            ><button id="up">+</button></label
+          >
+          <label
+            ><input type="checkbox" id="auto" checked /> Auto-advance</label
+          >
+          <button
+            id="edit"
+            title="Drag chords to move them; hold Option/Alt while dropping to duplicate; double-click to rename or delete"
+          >
+            ✎ Edit chords
+          </button>
+          <button
+            id="fill"
+            hidden
+            title="Fill chords into lyric lines that have none, from the song's own progressions (docs/chord-timing.md §9)"
+          >
+            ✨ Fill chords
+          </button>
+          <button id="undo" hidden title="Cmd/Ctrl+Z">↶ Undo</button>
+        </div>
+      </div>
 
-function go(i, scroll) {
-  if (!song.chords.length) return;
-  idx = (i + song.chords.length) % song.chords.length;
-  step = 0;
-  highlight(scroll);
-}
+      <div id="bpmPanel" hidden>
+        <div class="row">
+          <input type="search" id="bpmQuery" placeholder="Song name + singer" />
+          <button id="bpmSearch">Search</button>
+          <button
+            id="bpmAuto"
+            class="primary"
+            title="Detect on the top Apple Music + Deezer match and compare"
+          >
+            Detect top matches
+          </button>
+          <button id="bpmClose" title="Close">✕</button>
+        </div>
+        <p class="status" id="bpmSummary">
+          Searches Apple Music + Deezer, detects the tempo from each 30s sample,
+          and checks they agree. Play ▶ to make sure it's the right song.
+        </p>
+        <div id="bpmHits"></div>
+      </div>
+      <p class="status" id="editHelp" hidden>
+        Editing: drag a chord to move it · hold <b>Option/Alt</b> while dropping
+        to duplicate · double-click to rename (empty = delete)
+      </p>
+      <div id="sheet"></div>
+      <div id="dropMark"></div>
+      <input
+        type="range"
+        id="seek"
+        min="0"
+        max="0"
+        value="0"
+        step="1"
+        aria-label="Song position"
+      />
+      <span id="seekLabel"></span>
+    </main>
 
-let seeking = false;
-$('seek').addEventListener('pointerdown', () => (seeking = true));
-window.addEventListener('pointerup', () => (seeking = false));
-$('seek').addEventListener('input', () => go(+$('seek').value, true));
+    <script src="https://unpkg.com/tone@14.7.77/build/Tone.js"></script>
+    <script type="module">
+      import { detectBpm } from "./bpm.js";
+      import {
+        parseChord,
+        parseSong,
+        snapToWordGap,
+        songText,
+        voicing,
+      } from "./chords.js";
+      import { chordBeats, meterOf } from "./timing.js";
+      import { fillChords } from "./fill.js";
 
-let title = '';
-function loadText(text, t = '') {
-  title = t;
-  song = parseSong(text);
-  idx = 0; step = 0;
-  render();
-  status(song.chords.length
-    ? `${t ? t + ' — ' : ''}${song.chords.length} chords${song.key ? ', key ' + song.key : ''}`
-    : 'No [chords] found in that text.');
-}
+      const $ = (id) => document.getElementById(id);
+      const status = (t) => ($("status").textContent = t);
 
-// --- manual play: press = chord on, release = off (a quick tap rings for one beat)
-let held = null; // { notes, at }
-let pressId = 0;  // guards against releasing before a slow first press finishes
-const ROLL = 0.006; // seconds between notes: tiny strum; 0 = all at once
-async function press(i) {
-  const c = chordAt(i);
-  if (!c) return;
-  release();
-  const id = ++pressId;
-  // Only the very first press awaits (audio unlock + sample download); after that this is synchronous.
-  if (Tone.context.state !== 'running') await Tone.start();
-  if (!piano.loaded) { status('Loading piano samples…'); await Tone.loaded(); status(`${song.chords.length} chords`); }
-  if (id !== pressId) return; // let go (or pressed another) while loading
-  const { bass, tones } = voicing(c);
-  const notes = [bass, ...tones].map(note);
-  // Tone.now() is ~100ms in the future (scheduler look-ahead); immediate() plays right now.
-  const now = Tone.immediate();
-  notes.forEach((n, k) => piano.triggerAttack(n, now + k * ROLL, k ? 0.55 : 0.7));
-  held = { notes, at: now };
-  idx = i; step = 0;
-  highlight();
-  document.querySelector(`.chip[data-i="${i}"]`)?.classList.add('down');
-}
-function release() {
-  pressId++;
-  if (!held) return;
-  const now = Tone.immediate();
-  const tap = now - held.at < 0.25;
-  piano.triggerRelease(held.notes, now + (tap ? 60 / (+$('bpm').value || 72) : 0));
-  held = null;
-  document.querySelectorAll('.chip.down').forEach((e) => e.classList.remove('down'));
-}
-// Unlock audio on the first interaction anywhere, so the first chord press doesn't pay for it.
-document.addEventListener('pointerdown', () => Tone.context.state !== 'running' && Tone.start(), { once: true, capture: true });
-document.addEventListener('keydown', () => Tone.context.state !== 'running' && Tone.start(), { once: true, capture: true });
+      // --- bookmarklet: copies the song's lines (with [chords]) from a hopamchuan page
+      $("bm").href =
+        "javascript:" +
+        encodeURIComponent(
+          `(()=>{const l=[...document.querySelectorAll('#song-lyric .chord_lyric_line')].map(d=>d.textContent).join('\\n');if(!l)return alert('No chords found on this page');navigator.clipboard.writeText(l).then(()=>alert('Copied! Paste it into Piano Autoplay.'))})()`,
+        );
 
-// --- transport: tick every eighth note
-Tone.Transport.scheduleRepeat((time) => {
-  if (!song.chords.length) return; // e.g. lyrics box emptied while playing
-  const c = chordAt(idx);
-  if (c) playStep(c, step, time);
-  step++;
-  if ($('auto').checked && step >= +$('beats').value * 2) {
-    step = 0;
-    idx = (idx + 1) % song.chords.length; // loops back to the top at the end
-  }
-  Tone.Draw.schedule(() => highlight(), time);
-}, '8n');
+      // --- piano
+      const urls = {};
+      for (let o = 1; o <= 7; o++)
+        for (const [n, f] of [
+          ["C", "C"],
+          ["D#", "Ds"],
+          ["F#", "Fs"],
+          ["A", "A"],
+        ])
+          urls[n + o] = f + o + ".mp3";
+      const reverb = new Tone.Reverb({ decay: 2.5, wet: 0.2 }).toDestination();
+      const piano = new Tone.Sampler({
+        urls,
+        release: 1.2,
+        baseUrl: "https://tonejs.github.io/audio/salamander/",
+      }).connect(reverb);
+      const note = (m) => Tone.Frequency(m, "midi").toNote();
+      const hit = (midis, dur, time, vel = 0.7) =>
+        piano.triggerAttackRelease(midis.map(note), dur, time, vel);
 
-async function togglePlay() {
-  if (!song.chords.length) return status('Load a song first.');
-  if (playing) {
-    Tone.Transport.stop();
-    playing = false;
-    $('play').textContent = '▶ Play';
-    return;
-  }
-  await Tone.start();
-  status('Loading piano samples…');
-  await Tone.loaded();
-  status(`Playing — ${song.chords.length} chords`);
-  step = 0;
-  Tone.Transport.bpm.value = +$('bpm').value || 72;
-  Tone.Transport.start('+0.05');
-  playing = true;
-  $('play').textContent = '⏸ Stop';
-}
+      // One call per eighth note; s = eighth-note index within the current chord.
+      function playStep(c, s, time, len) {
+        const { bass, tones } = voicing(c);
+        const style = $("style").value;
+        if (style === "block") {
+          if (s % len === 0)
+            hit(
+              [bass, ...tones],
+              (len / 2) * Tone.Time("4n").toSeconds(),
+              time,
+              0.7,
+            ); // one strike, held for the whole chord
+        } else if (style === "arpeggio") {
+          const up =
+            tones.length > 3 ? tones.slice(0, 4) : [...tones, tones[0] + 12];
+          const p = [bass, up[0], up[1], up[2], up[3], up[2], up[1], up[0]];
+          hit(
+            [p[s % 8]],
+            s % 8 === 0 ? "2n" : "4n",
+            time,
+            s % 8 === 0 ? 0.75 : 0.5,
+          );
+        } else {
+          // ballad: bass on 1 & 3 (root, then fifth), chord on the "and"s
+          if (s % 4 === 0)
+            hit([s % 8 === 0 ? bass : bass + 7], "4n", time, 0.75);
+          else if (s % 4 === 2) hit(tones, "8n", time, 0.5);
+          else if (s % 4 === 3) hit(tones, "8n", time, 0.35);
+        }
+      }
 
-// --- UI wiring
-$('play').onclick = togglePlay;
-$('top').onclick = () => {
-  release();
-  go(0, true);
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-  if (!playing) togglePlay();
-};
-$('next').onclick = () => go(idx + 1);
-$('prev').onclick = () => go(idx - 1);
-$('bpm').oninput = () => (Tone.Transport.bpm.value = +$('bpm').value || 72);
-$('up').onclick = () => { $('tr').textContent = ++transpose; render(); };
-$('down').onclick = () => { $('tr').textContent = --transpose; render(); };
-// Chips: while auto-playing, click = jump there; when stopped, press/hold = play that chord.
-$('sheet').addEventListener('pointerdown', (e) => {
-  const i = e.target.dataset?.i;
-  if (i === undefined || editing) return; // edit mode: leave the pointer to drag & drop
-  e.preventDefault();
-  if (playing) return go(+i);
-  e.target.setPointerCapture(e.pointerId);
-  press(+i);
-});
-$('sheet').addEventListener('pointerup', release);
-$('sheet').addEventListener('pointercancel', release);
-$('sheet').addEventListener('contextmenu', (e) => e.target.dataset?.i !== undefined && e.preventDefault()); // long-press on phones
-$('parse').onclick = () => loadText($('text').value);
-// Live preview while editing: re-parse after a short pause, keep the current position.
-let editTimer;
-$('text').addEventListener('input', () => {
-  clearTimeout(editTimer);
-  editTimer = setTimeout(() => {
-    const keep = idx;
-    song = parseSong($('text').value);
-    idx = Math.min(keep, Math.max(song.chords.length - 1, 0));
-    render();
-  }, 300);
-});
-document.addEventListener('keyup', (e) => {
-  if (e.code === 'Space' && !playing) { const was = held; release(); if (was) go(idx + 1); }
-});
-document.addEventListener('keydown', (e) => {
-  if (e.target.matches('input, textarea, select')) return;
-  if (e.code === 'Space' && !playing) { e.preventDefault(); if (!e.repeat) press(idx); }
-  else if (e.code === 'Space' || e.code === 'ArrowRight') { e.preventDefault(); go(idx + 1); }
-  else if (e.code === 'ArrowLeft') { e.preventDefault(); go(idx - 1); }
-  else if (e.code === 'Enter' || e.code === 'KeyP') togglePlay();
-});
+      // --- state
+      let song = { lines: [], chords: [] },
+        idx = 0,
+        step = 0,
+        transpose = 0,
+        playing = false;
+      const chordAt = (i) => parseChord(song.chords[i] ?? "", transpose);
+      let beats = []; // beats per chord, from the Timing menu; refreshed by render()
+      function computeBeats() {
+        const t = $("timing").value;
+        if (t.startsWith("e")) return song.chords.map(() => +t.slice(1));
+        return chordBeats(song.lines, {
+          beatsPerBar: meterOf(meta.rhythm),
+          barsPerLine: +t.slice(3) || 0,
+        });
+      }
+      const eighthsOf = (i) => (beats[i] || 4) * 2;
 
+      function render() {
+        const sheet = $("sheet");
+        sheet.textContent = "";
+        beats = computeBeats();
+        const missing = fillChords(songText(song.lines, song.chords)).filled;
+        $("fill").hidden = !missing;
+        $("fill").textContent = `✨ Fill chords (${missing} lines)`;
+        song.lines.forEach((line, l) => {
+          if (line[0]?.meta) return; // the "Tone [X]" line: shown in the status, not the sheet
+          const div = document.createElement("div");
+          div.dataset.l = l;
+          line.forEach((seg, k) => {
+            const el = document.createElement("span");
+            el.dataset.l = l;
+            el.dataset.s = k;
+            if (seg.chord === undefined) el.textContent = seg.text;
+            else {
+              el.className = "chip";
+              el.dataset.i = seg.chord;
+              el.draggable = editing;
+              el.dataset.beats = beats[seg.chord] ?? "";
+              el.title = `${beats[seg.chord]} beats`;
+              el.textContent =
+                chordAt(seg.chord)?.name ?? song.chords[seg.chord];
+            }
+            div.append(el);
+          });
+          if (!div.textContent) div.append("\u00a0");
+          sheet.append(div);
+        });
+        highlight();
+        save();
+      }
 
-// --- edit mode: drag chips to move (Option/Alt = duplicate), double-click to rename/delete.
-// Edits work on a copy of song.lines with chord names, then rebuild the text and re-parse it.
-let editing = false;
-const history = [];
-const tokens = () => song.lines.map((segs) => segs.map((t) => (t.chord !== undefined ? { name: song.chords[t.chord] } : { ...t })));
-function commit(lines) {
-  history.push($('text').value || songText(song.lines, song.chords));
-  $('undo').hidden = false;
-  const text = songText(lines);
-  $('text').value = text;
-  const keep = idx;
-  song = parseSong(text);
-  idx = Math.min(keep, Math.max(song.chords.length - 1, 0));
-  render();
-}
-function undo() {
-  if (!history.length) return;
-  const text = history.pop();
-  $('text').value = text;
-  song = parseSong(text);
-  idx = Math.min(idx, Math.max(song.chords.length - 1, 0));
-  render();
-  $('undo').hidden = !history.length;
-}
-$('undo').onclick = undo;
-$('edit').onclick = () => {
-  editing = !editing;
-  release();
-  $('edit').classList.toggle('on', editing);
-  document.body.classList.toggle('editing', editing);
-  $('editHelp').hidden = !editing;
-  render();
-};
+      // --- persistence: the current song (incl. edits) survives a reload.
+      // ponytail: one slot in localStorage, per-browser only; loading another song replaces it. Song library / sync = later.
+      const SAVE_KEY = "piano-autoplay:current";
+      function save() {
+        try {
+          localStorage.setItem(
+            SAVE_KEY,
+            JSON.stringify({
+              text: $("text").value,
+              url: $("url").value,
+              title,
+              meta,
+              transpose,
+              bpm: +$("bpm").value,
+            }),
+          );
+        } catch {}
+      }
 
-// Where in the song a screen point is: { l: line, s: segment, off: char offset in that segment }.
-function dropTarget(x, y) {
-  let node, offset;
-  if (document.caretPositionFromPoint) ({ offsetNode: node, offset } = document.caretPositionFromPoint(x, y) ?? {});
-  else ({ startContainer: node, startOffset: offset } = document.caretRangeFromPoint?.(x, y) ?? {});
-  if (!node || !$('sheet').contains(node)) return null;
-  const el = node.nodeType === 3 ? node.parentElement : node;
-  if (el.dataset.s !== undefined) { // a text span or a chip
-    const chip = el.classList.contains('chip');
-    const off = chip ? 0 : snapToWordGap(el.textContent, offset); // never split a word
-    return { l: +el.dataset.l, s: +el.dataset.s, off, node, offset: off };
-  }
-  if (el.dataset.l !== undefined) { // the line itself (e.g. past the end): offset = child index
-    const kid = el.childNodes[offset];
-    return kid?.dataset?.s !== undefined ? { l: +el.dataset.l, s: +kid.dataset.s, off: 0 } : { l: +el.dataset.l, s: song.lines[+el.dataset.l].length, off: 0 };
-  }
-  return null;
-}
+      function highlight(scroll = playing) {
+        document
+          .querySelectorAll(".chip.now")
+          .forEach((e) => e.classList.remove("now"));
+        const el = document.querySelector(`.chip[data-i="${idx}"]`);
+        el?.classList.add("now");
+        if (scroll) el?.scrollIntoView({ block: "center", behavior: "smooth" });
+        $("seek").max = Math.max(song.chords.length - 1, 0);
+        if (!seeking) $("seek").value = idx;
+        $("seekLabel").textContent = song.chords.length
+          ? `${idx + 1}/${song.chords.length}`
+          : "";
+        $("now").textContent = chordAt(idx)?.name ?? "–";
+        const nx = [1, 2, 3].map((k) => chordAt(idx + k)?.name).filter(Boolean);
+        $("upnext").textContent = nx.length ? "next: " + nx.join("  ") : "";
+      }
 
-let dragFrom = null; // { l, s }
-$('sheet').addEventListener('dragstart', (e) => {
-  if (!editing || !e.target.classList?.contains('chip')) return;
-  dragFrom = { l: +e.target.dataset.l, s: +e.target.dataset.s };
-  e.dataTransfer.effectAllowed = 'copyMove';
-  e.dataTransfer.setData('text/plain', e.target.textContent);
-  e.target.classList.add('dragging');
-});
-$('sheet').addEventListener('dragend', (e) => { e.target.classList?.remove('dragging'); $('dropMark').style.display = 'none'; dragFrom = null; });
-$('sheet').addEventListener('dragover', (e) => {
-  if (!dragFrom) return;
-  e.preventDefault();
-  e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move';
-  const t = dropTarget(e.clientX, e.clientY), mark = $('dropMark');
-  let r;
-  if (t?.node?.nodeType === 3) { const rg = document.createRange(); rg.setStart(t.node, t.offset); rg.collapse(true); r = rg.getClientRects()[0]; }
-  else if (t) r = document.querySelector(`[data-l="${t.l}"][data-s="${t.s}"]`)?.getBoundingClientRect();
-  if (!r) return (mark.style.display = 'none');
-  Object.assign(mark.style, { display: 'block', left: r.left - 2 + 'px', top: r.top + 'px', height: r.height + 'px' });
-});
-$('sheet').addEventListener('drop', (e) => {
-  if (!dragFrom) return;
-  e.preventDefault();
-  $('dropMark').style.display = 'none';
-  const t = dropTarget(e.clientX, e.clientY);
-  if (!t) return;
-  const lines = tokens();
-  const src = lines[dragFrom.l][dragFrom.s];
-  const tok = { name: src.name };
-  const line = lines[t.l];
-  const seg = line[t.s];
-  if (seg?.text !== undefined && t.off > 0 && t.off < seg.text.length) // split the text where it was dropped
-    line.splice(t.s, 1, { text: seg.text.slice(0, t.off) }, tok, { text: seg.text.slice(t.off) });
-  else line.splice(t.s + (seg?.text !== undefined && t.off > 0 ? 1 : 0), 0, tok);
-  if (!e.altKey) { const from = lines[dragFrom.l]; from.splice(from.indexOf(src), 1); } // move = remove the original
-  commit(lines);
-});
-$('sheet').addEventListener('dblclick', (e) => {
-  if (!editing || !e.target.classList?.contains('chip')) return;
-  const lines = tokens();
-  const tok = lines[+e.target.dataset.l][+e.target.dataset.s];
-  const shown = e.target.textContent;
-  const v = prompt('Chord name (leave empty to delete):', shown);
-  if (v === null || v.trim() === shown) return;
-  if (!v.trim()) lines[+e.target.dataset.l].splice(+e.target.dataset.s, 1);
-  else if (!parseChord(v.trim())) return alert(`"${v}" doesn't look like a chord`);
-  else tok.name = transpose ? parseChord(v.trim(), -transpose).name : v.trim(); // store in the original key
-  commit(lines);
-});
-document.addEventListener('keydown', (e) => {
-  if (editing && (e.metaKey || e.ctrlKey) && e.key === 'z' && !e.target.matches('input, textarea')) { e.preventDefault(); undo(); }
-});
+      function go(i, scroll) {
+        if (!song.chords.length) return;
+        idx = (i + song.chords.length) % song.chords.length;
+        step = 0;
+        highlight(scroll);
+      }
 
-const getPage = async (url) => {
-  const res = await fetch('/fetch?url=' + encodeURIComponent(url));
-  if (!res.ok) throw new Error(res.status === 404 ? 'run "python3 serve.py" and open http://localhost:8000' : await res.text());
-  return new DOMParser().parseFromString(await res.text(), 'text/html');
-};
+      let seeking = false;
+      $("seek").addEventListener("pointerdown", () => (seeking = true));
+      window.addEventListener("pointerup", () => (seeking = false));
+      $("seek").addEventListener("input", () => go(+$("seek").value, true));
 
-async function loadUrl(url) {
-  status('Fetching…');
-  try {
-    const doc = await getPage(url);
-    const lines = [...doc.querySelectorAll('#song-lyric .chord_lyric_line')].map((d) => d.textContent);
-    if (!lines.length) throw new Error('no chords found on that page');
-    const text = lines.join('\n');
-    $('text').value = text;
-    loadText(text, (doc.querySelector('#song-title > span') ?? doc.querySelector('#song-title'))?.textContent.trim());
-  } catch (err) {
-    status('Could not load: ' + err.message.replace(/<[^>]+>/g, ' ').trim().slice(0, 200));
-  }
-}
+      let title = "",
+        meta = { singer: "", rhythm: "" };
+      function loadText(text, t = "", m = { singer: "", rhythm: "" }) {
+        title = t;
+        meta = m;
+        song = parseSong(text);
+        idx = 0;
+        step = 0;
+        render();
+        status(
+          song.chords.length
+            ? `${t ? t + " — " : ""}${song.chords.length} chords${song.key ? ", key " + song.key : ""}`
+            : "No [chords] found in that text.",
+        );
+      }
 
-// Versions: hopamchuan lists every version of a song at /song/all/<id>/<slug>.
-async function loadVersions(url) {
-  const m = /hopamchuan\.com\/song\/(\d+)\/([^/?#]+)/.exec(url);
-  const sel = $('version');
-  if (!m) return (sel.hidden = true);
-  if (sel.dataset.song === m[1]) return; // same song, list already loaded
-  try {
-    const doc = await getPage(`https://hopamchuan.com/song/all/${m[1]}/${m[2]}`);
-    const seen = new Set();
-    sel.textContent = '';
-    for (const a of doc.querySelectorAll(`.list-item-white a.link[href*="/song/${m[1]}/"]`)) {
-      if (seen.has(a.href)) continue;
-      seen.add(a.href);
-      const item = a.closest('.list-item-white');
-      const name = a.textContent.replace(/\s+/g, ' ').trim();
-      const by = item.querySelector('a[href*="/profile/"]')?.textContent.trim();
-      const votes = item.querySelector('.tipsy-item')?.title.match(/\d+/)?.[0];
-      sel.add(new Option(`${name}${by ? ' — ' + by : ''}${votes ? ` (${votes}★)` : ''}`, a.href));
-    }
-    sel.dataset.song = m[1];
-    sel.hidden = sel.options.length < 2;
-    sel.value = [...sel.options].some((o) => o.value === url) ? url : sel.options[0]?.value; // bare song link = main version
-  } catch { sel.hidden = true; }
-}
+      // --- manual play: press = chord on, release = off (a quick tap rings for one beat)
+      let held = null; // { notes, at }
+      let pressId = 0; // guards against releasing before a slow first press finishes
+      const ROLL = 0.006; // seconds between notes: tiny strum; 0 = all at once
+      async function press(i) {
+        const c = chordAt(i);
+        if (!c) return;
+        release();
+        const id = ++pressId;
+        // Only the very first press awaits (audio unlock + sample download); after that this is synchronous.
+        if (Tone.context.state !== "running") await Tone.start();
+        if (!piano.loaded) {
+          status("Loading piano samples…");
+          await Tone.loaded();
+          status(`${song.chords.length} chords`);
+        }
+        if (id !== pressId) return; // let go (or pressed another) while loading
+        const { bass, tones } = voicing(c);
+        const notes = [bass, ...tones].map(note);
+        // Tone.now() is ~100ms in the future (scheduler look-ahead); immediate() plays right now.
+        const now = Tone.immediate();
+        notes.forEach((n, k) =>
+          piano.triggerAttack(n, now + k * ROLL, k ? 0.55 : 0.7),
+        );
+        held = { notes, at: now };
+        idx = i;
+        step = 0;
+        highlight();
+        document.querySelector(`.chip[data-i="${i}"]`)?.classList.add("down");
+      }
+      function release() {
+        pressId++;
+        if (!held) return;
+        const now = Tone.immediate();
+        const tap = now - held.at < 0.25;
+        piano.triggerRelease(
+          held.notes,
+          now + (tap ? 60 / (+$("bpm").value || 72) : 0),
+        );
+        held = null;
+        document
+          .querySelectorAll(".chip.down")
+          .forEach((e) => e.classList.remove("down"));
+      }
+      // Unlock audio on the first interaction anywhere, so the first chord press doesn't pay for it.
+      document.addEventListener(
+        "pointerdown",
+        () => Tone.context.state !== "running" && Tone.start(),
+        { once: true, capture: true },
+      );
+      document.addEventListener(
+        "keydown",
+        () => Tone.context.state !== "running" && Tone.start(),
+        { once: true, capture: true },
+      );
 
-$('load').onclick = () => {
-  const url = $('url').value.trim();
-  if (!url) return;
-  loadUrl(url);
-  loadVersions(url);
-};
-$('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('load').click(); });
+      // --- transport: tick every eighth note
+      Tone.Transport.scheduleRepeat((time) => {
+        if (!song.chords.length) return; // e.g. lyrics box emptied while playing
+        const c = chordAt(idx);
+        const len = eighthsOf(idx);
+        if (c) playStep(c, step, time, len);
+        step++;
+        if ($("auto").checked && step >= len) {
+          step = 0;
+          idx = (idx + 1) % song.chords.length; // loops back to the top at the end
+        }
+        Tone.Draw.schedule(() => highlight(), time);
+      }, "8n");
 
-// Cmd/Ctrl+V anywhere outside a text box: a link loads it, anything else is treated as lyrics with [chords].
-document.addEventListener('paste', (e) => {
-  if (e.target.matches?.('input, textarea')) return; // normal paste inside fields
-  const text = e.clipboardData?.getData('text') ?? '';
-  if (!text.trim()) return;
-  e.preventDefault();
-  if (/^https?:\/\/\S+$/.test(text.trim())) { $('url').value = text.trim(); $('load').click(); }
-  else { $('text').value = text; $('pasteBox').open = true; loadText(text); }
-});
-$('version').onchange = () => { $('url').value = $('version').value; loadUrl($('version').value); };
+      async function togglePlay() {
+        if (!song.chords.length) return status("Load a song first.");
+        if (playing) {
+          Tone.Transport.stop();
+          playing = false;
+          $("play").textContent = "▶ Play";
+          return;
+        }
+        await Tone.start();
+        status("Loading piano samples…");
+        await Tone.loaded();
+        status(`Playing — ${song.chords.length} chords`);
+        step = 0;
+        Tone.Transport.bpm.value = +$("bpm").value || 72;
+        Tone.Transport.start("+0.05");
+        playing = true;
+        $("play").textContent = "⏸ Stop";
+      }
 
-// Restore the last song on startup.
-try {
-  const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null');
-  if (saved?.text) {
-    $('text').value = saved.text;
-    $('url').value = saved.url ?? '';
-    transpose = saved.transpose ?? 0;
-    $('tr').textContent = transpose;
-    loadText(saved.text, saved.title);
-    if (saved.url) loadVersions(saved.url);
-  }
-} catch {}
-</script>
-</body>
+      // --- UI wiring
+      $("play").onclick = togglePlay;
+      $("timing").onchange = render;
+      $("top").onclick = () => {
+        release();
+        go(0, true);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        if (!playing) togglePlay();
+      };
+      $("next").onclick = () => go(idx + 1);
+      $("prev").onclick = () => go(idx - 1);
+      const setBpm = (b) => {
+        $("bpm").value = b;
+        Tone.Transport.bpm.value = b;
+        save();
+      };
+      $("bpm").oninput = () => {
+        Tone.Transport.bpm.value = +$("bpm").value || 72;
+        save();
+      };
+      $("up").onclick = () => {
+        $("tr").textContent = ++transpose;
+        render();
+      };
+      $("down").onclick = () => {
+        $("tr").textContent = --transpose;
+        render();
+      };
+      // Chips: while auto-playing, click = jump there; when stopped, press/hold = play that chord.
+      $("sheet").addEventListener("pointerdown", (e) => {
+        const i = e.target.dataset?.i;
+        if (i === undefined || editing) return; // edit mode: leave the pointer to drag & drop
+        e.preventDefault();
+        if (playing) return go(+i);
+        e.target.setPointerCapture(e.pointerId);
+        press(+i);
+      });
+      $("sheet").addEventListener("pointerup", release);
+      $("sheet").addEventListener("pointercancel", release);
+      $("sheet").addEventListener(
+        "contextmenu",
+        (e) => e.target.dataset?.i !== undefined && e.preventDefault(),
+      ); // long-press on phones
+      $("parse").onclick = () => loadText($("text").value);
+      // Live preview while editing: re-parse after a short pause, keep the current position.
+      let editTimer;
+      $("text").addEventListener("input", () => {
+        clearTimeout(editTimer);
+        editTimer = setTimeout(() => {
+          const keep = idx;
+          song = parseSong($("text").value);
+          idx = Math.min(keep, Math.max(song.chords.length - 1, 0));
+          render();
+        }, 300);
+      });
+      document.addEventListener("keyup", (e) => {
+        if (e.code === "Space" && !playing) {
+          const was = held;
+          release();
+          if (was) go(idx + 1);
+        }
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.target.matches("input, textarea, select")) return;
+        if (e.code === "Space" && !playing) {
+          e.preventDefault();
+          if (!e.repeat) press(idx);
+        } else if (e.code === "Space" || e.code === "ArrowRight") {
+          e.preventDefault();
+          go(idx + 1);
+        } else if (e.code === "ArrowLeft") {
+          e.preventDefault();
+          go(idx - 1);
+        } else if (e.code === "Enter" || e.code === "KeyP") togglePlay();
+      });
+
+      // --- edit mode: drag chips to move (Option/Alt = duplicate), double-click to rename/delete.
+      // Edits work on a copy of song.lines with chord names, then rebuild the text and re-parse it.
+      let editing = false;
+      const history = [];
+      const tokens = () =>
+        song.lines.map((segs) =>
+          segs.map((t) =>
+            t.chord !== undefined ? { name: song.chords[t.chord] } : { ...t },
+          ),
+        );
+      function commit(lines) {
+        commitText(songText(lines));
+      }
+      function commitText(text) {
+        history.push($("text").value || songText(song.lines, song.chords));
+        $("undo").hidden = false;
+        $("text").value = text;
+        const keep = idx;
+        song = parseSong(text);
+        idx = Math.min(keep, Math.max(song.chords.length - 1, 0));
+        render();
+      }
+      function undo() {
+        if (!history.length) return;
+        const text = history.pop();
+        $("text").value = text;
+        song = parseSong(text);
+        idx = Math.min(idx, Math.max(song.chords.length - 1, 0));
+        render();
+        $("undo").hidden = !history.length;
+      }
+      $("undo").onclick = undo;
+      $("fill").onclick = () => {
+        const { text, filled } = fillChords(songText(song.lines, song.chords));
+        if (!filled) return;
+        commitText(text);
+        status(`Filled chords on ${filled} lines — check them, Undo to revert.`);
+      };
+      $("edit").onclick = () => {
+        editing = !editing;
+        release();
+        $("edit").classList.toggle("on", editing);
+        document.body.classList.toggle("editing", editing);
+        $("editHelp").hidden = !editing;
+        render();
+      };
+
+      // Where in the song a screen point is: { l: line, s: segment, off: char offset in that segment }.
+      function dropTarget(x, y) {
+        let node, offset;
+        if (document.caretPositionFromPoint)
+          ({ offsetNode: node, offset } =
+            document.caretPositionFromPoint(x, y) ?? {});
+        else
+          ({ startContainer: node, startOffset: offset } =
+            document.caretRangeFromPoint?.(x, y) ?? {});
+        if (!node || !$("sheet").contains(node)) return null;
+        const el = node.nodeType === 3 ? node.parentElement : node;
+        if (el.dataset.s !== undefined) {
+          // a text span or a chip
+          const chip = el.classList.contains("chip");
+          const off = chip ? 0 : snapToWordGap(el.textContent, offset); // never split a word
+          return { l: +el.dataset.l, s: +el.dataset.s, off, node, offset: off };
+        }
+        if (el.dataset.l !== undefined) {
+          // the line itself (e.g. past the end): offset = child index
+          const kid = el.childNodes[offset];
+          return kid?.dataset?.s !== undefined
+            ? { l: +el.dataset.l, s: +kid.dataset.s, off: 0 }
+            : { l: +el.dataset.l, s: song.lines[+el.dataset.l].length, off: 0 };
+        }
+        return null;
+      }
+
+      let dragFrom = null; // { l, s }
+      $("sheet").addEventListener("dragstart", (e) => {
+        if (!editing || !e.target.classList?.contains("chip")) return;
+        dragFrom = { l: +e.target.dataset.l, s: +e.target.dataset.s };
+        e.dataTransfer.effectAllowed = "copyMove";
+        e.dataTransfer.setData("text/plain", e.target.textContent);
+        e.target.classList.add("dragging");
+      });
+      $("sheet").addEventListener("dragend", (e) => {
+        e.target.classList?.remove("dragging");
+        $("dropMark").style.display = "none";
+        dragFrom = null;
+      });
+      $("sheet").addEventListener("dragover", (e) => {
+        if (!dragFrom) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = e.altKey ? "copy" : "move";
+        const t = dropTarget(e.clientX, e.clientY),
+          mark = $("dropMark");
+        let r;
+        if (t?.node?.nodeType === 3) {
+          const rg = document.createRange();
+          rg.setStart(t.node, t.offset);
+          rg.collapse(true);
+          r = rg.getClientRects()[0];
+        } else if (t)
+          r = document
+            .querySelector(`[data-l="${t.l}"][data-s="${t.s}"]`)
+            ?.getBoundingClientRect();
+        if (!r) return (mark.style.display = "none");
+        Object.assign(mark.style, {
+          display: "block",
+          left: r.left - 2 + "px",
+          top: r.top + "px",
+          height: r.height + "px",
+        });
+      });
+      $("sheet").addEventListener("drop", (e) => {
+        if (!dragFrom) return;
+        e.preventDefault();
+        $("dropMark").style.display = "none";
+        const t = dropTarget(e.clientX, e.clientY);
+        if (!t) return;
+        const lines = tokens();
+        const src = lines[dragFrom.l][dragFrom.s];
+        const tok = { name: src.name };
+        const line = lines[t.l];
+        const seg = line[t.s];
+        if (seg?.text !== undefined && t.off > 0 && t.off < seg.text.length)
+          // split the text where it was dropped
+          line.splice(t.s, 1, { text: seg.text.slice(0, t.off) }, tok, {
+            text: seg.text.slice(t.off),
+          });
+        else
+          line.splice(
+            t.s + (seg?.text !== undefined && t.off > 0 ? 1 : 0),
+            0,
+            tok,
+          );
+        if (!e.altKey) {
+          const from = lines[dragFrom.l];
+          from.splice(from.indexOf(src), 1);
+        } // move = remove the original
+        commit(lines);
+      });
+      $("sheet").addEventListener("dblclick", (e) => {
+        if (!editing || !e.target.classList?.contains("chip")) return;
+        const lines = tokens();
+        const tok = lines[+e.target.dataset.l][+e.target.dataset.s];
+        const shown = e.target.textContent;
+        const v = prompt("Chord name (leave empty to delete):", shown);
+        if (v === null || v.trim() === shown) return;
+        if (!v.trim())
+          lines[+e.target.dataset.l].splice(+e.target.dataset.s, 1);
+        else if (!parseChord(v.trim()))
+          return alert(`"${v}" doesn't look like a chord`);
+        else
+          tok.name = transpose
+            ? parseChord(v.trim(), -transpose).name
+            : v.trim(); // store in the original key
+        commit(lines);
+      });
+      document.addEventListener("keydown", (e) => {
+        if (
+          editing &&
+          (e.metaKey || e.ctrlKey) &&
+          e.key === "z" &&
+          !e.target.matches("input, textarea")
+        ) {
+          e.preventDefault();
+          undo();
+        }
+      });
+
+      const getPage = async (url) => {
+        const res = await fetch("/fetch?url=" + encodeURIComponent(url));
+        if (!res.ok)
+          throw new Error(
+            res.status === 404
+              ? 'run "python3 serve.py" and open http://localhost:8000'
+              : await res.text(),
+          );
+        return new DOMParser().parseFromString(await res.text(), "text/html");
+      };
+
+      async function loadUrl(url) {
+        status("Fetching…");
+        try {
+          const doc = await getPage(url);
+          const lines = [
+            ...doc.querySelectorAll("#song-lyric .chord_lyric_line"),
+          ].map((d) => d.textContent);
+          if (!lines.length) throw new Error("no chords found on that page");
+          const text = lines.join("\n");
+          $("text").value = text;
+          loadText(
+            text,
+            (
+              doc.querySelector("#song-title > span") ??
+              doc.querySelector("#song-title")
+            )?.textContent.trim(),
+            {
+              singer: [
+                ...doc.querySelectorAll(".perform-singer-list .author-item"),
+              ]
+                .map((a) => a.textContent.trim())
+                .join(" "),
+              rhythm: doc.querySelector("[data-rhythm]")?.dataset.rhythm ?? "",
+            },
+          );
+        } catch (err) {
+          status(
+            "Could not load: " +
+              err.message
+                .replace(/<[^>]+>/g, " ")
+                .trim()
+                .slice(0, 200),
+          );
+        }
+      }
+
+      // Versions: hopamchuan lists every version of a song at /song/all/<id>/<slug>.
+      async function loadVersions(url) {
+        const m = /hopamchuan\.com\/song\/(\d+)\/([^/?#]+)/.exec(url);
+        const sel = $("version");
+        if (!m) return (sel.hidden = true);
+        if (sel.dataset.song === m[1]) return; // same song, list already loaded
+        try {
+          const doc = await getPage(
+            `https://hopamchuan.com/song/all/${m[1]}/${m[2]}`,
+          );
+          const seen = new Set();
+          sel.textContent = "";
+          for (const a of doc.querySelectorAll(
+            `.list-item-white a.link[href*="/song/${m[1]}/"]`,
+          )) {
+            if (seen.has(a.href)) continue;
+            seen.add(a.href);
+            const item = a.closest(".list-item-white");
+            const name = a.textContent.replace(/\s+/g, " ").trim();
+            const by = item
+              .querySelector('a[href*="/profile/"]')
+              ?.textContent.trim();
+            const votes = item
+              .querySelector(".tipsy-item")
+              ?.title.match(/\d+/)?.[0];
+            sel.add(
+              new Option(
+                `${name}${by ? " — " + by : ""}${votes ? ` (${votes}★)` : ""}`,
+                a.href,
+              ),
+            );
+          }
+          sel.dataset.song = m[1];
+          sel.hidden = sel.options.length < 2;
+          sel.value = [...sel.options].some((o) => o.value === url)
+            ? url
+            : sel.options[0]?.value; // bare song link = main version
+        } catch {
+          sel.hidden = true;
+        }
+      }
+
+      $("load").onclick = () => {
+        const url = $("url").value.trim();
+        if (!url) return;
+        loadUrl(url);
+        loadVersions(url);
+      };
+      $("url").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") $("load").click();
+      });
+
+      // Cmd/Ctrl+V anywhere outside a text box: a link loads it, anything else is treated as lyrics with [chords].
+      document.addEventListener("paste", (e) => {
+        if (e.target.matches?.("input, textarea")) return; // normal paste inside fields
+        const text = e.clipboardData?.getData("text") ?? "";
+        if (!text.trim()) return;
+        e.preventDefault();
+        if (/^https?:\/\/\S+$/.test(text.trim())) {
+          $("url").value = text.trim();
+          $("load").click();
+        } else {
+          $("text").value = text;
+          $("pasteBox").open = true;
+          loadText(text);
+        }
+      });
+      $("version").onchange = () => {
+        $("url").value = $("version").value;
+        loadUrl($("version").value);
+      };
+
+      // --- Find BPM: search Apple Music + Deezer, detect tempo on their 30s previews, compare.
+      // Search range is one octave (max = 2*min) so half/double-time is decided by the song's rhythm tag.
+      function bpmRange() {
+        const r = meta.rhythm ?? "";
+        if (/ballad|slow|bolero|blues/i.test(r)) return { min: 55, max: 110 };
+        if (/valse|waltz/i.test(r)) return { min: 80, max: 160 };
+        if (/disco|pop|rock|cha|twist|fox|dance/i.test(r))
+          return { min: 85, max: 170 };
+        return { min: 70, max: 140 };
+      }
+      const proxied = async (url, as = "json") => {
+        const res = await fetch("/fetch?url=" + encodeURIComponent(url));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res[as]();
+      };
+      async function searchSamples(q) {
+        const [apple, deezer] = await Promise.allSettled([
+          proxied(
+            "https://itunes.apple.com/search?" +
+              new URLSearchParams({
+                term: q,
+                country: "vn",
+                media: "music",
+                entity: "song",
+                limit: 4,
+              }),
+          ),
+          proxied(
+            "https://api.deezer.com/search?" +
+              new URLSearchParams({ q, limit: 4 }),
+          ),
+        ]);
+        return [
+          ...(apple.value?.results ?? [])
+            .filter((t) => t.previewUrl)
+            .map((t) => ({
+              src: "Apple",
+              name: `${t.trackName} — ${t.artistName}`,
+              img: t.artworkUrl60,
+              preview: t.previewUrl,
+            })),
+          ...(deezer.value?.data ?? [])
+            .filter((t) => t.preview)
+            .map((t) => ({
+              src: "Deezer",
+              name: `${t.title} — ${t.artist.name}`,
+              img: t.album?.cover_small,
+              preview: t.preview,
+              id: t.id,
+            })),
+        ];
+      }
+
+      let hits = [];
+      const player = new Audio();
+      // accent/punctuation-insensitive: "' NHỨC TIỀM THỨC |" -> "nhuctiemthuc"
+      const norm = (t) =>
+        (t ?? "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/gi, "d")
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, "");
+      const titleMatches = (h) =>
+        !norm(title) || norm(h.name.split(" — ")[0]).includes(norm(title));
+      async function detectHit(h, row) {
+        const out = row.querySelector(".res");
+        out.textContent = "…";
+        try {
+          const buf = await proxied(h.preview, "arrayBuffer");
+          const audio = await new OfflineAudioContext(
+            1,
+            1,
+            44100,
+          ).decodeAudioData(buf);
+          const mono = new Float32Array(audio.length);
+          for (let c = 0; c < audio.numberOfChannels; c++)
+            audio
+              .getChannelData(c)
+              .forEach((v, i) => (mono[i] += v / audio.numberOfChannels));
+          const r = detectBpm(mono, audio.sampleRate, bpmRange());
+          h.bpm = r.bpm;
+          out.textContent = r.bpm ? `${r.bpm} BPM` : "?";
+          out.title = `confidence ${(r.confidence * 100) | 0}% · candidates ${r.candidates.join(" / ")}`;
+        } catch (err) {
+          out.textContent = "✗";
+          out.title = err.message;
+        }
+        summarize();
+      }
+
+      // Cross-check: results within ±3 BPM of each other (after folding into the range) count as agreeing.
+      function summarize() {
+        const { min, max } = bpmRange();
+        const fold = (b) => {
+          while (b < min) b *= 2;
+          while (b >= max) b /= 2;
+          return Math.round(b);
+        };
+        const done = hits.filter((h) => h.bpm);
+        if (!done.length) return;
+        const groups = done.map((h) =>
+          done.filter((o) => Math.abs(fold(o.bpm) - fold(h.bpm)) <= 3),
+        );
+        const best = groups.sort(
+          (a, b) =>
+            b.length - a.length ||
+            new Set(b.map((h) => h.src)).size -
+              new Set(a.map((h) => h.src)).size,
+        )[0];
+        const bpm = Math.round(
+          best.reduce((s, h) => s + fold(h.bpm), 0) / best.length,
+        );
+        const services = new Set(best.map((h) => h.src)).size;
+        const verdict =
+          best.length >= 2
+            ? `✓ ${best.length} samples agree${services > 1 ? " across Apple + Deezer" : ""}`
+            : done.length > 1
+              ? "⚠ samples disagree — play them, keep the one that is the right song"
+              : "only one sample so far";
+        $("bpmSummary").innerHTML = "";
+        $("bpmSummary").append(
+          Object.assign(document.createElement("span"), {
+            innerHTML: `<b>${bpm} BPM</b> · ${verdict} · range ${min}–${max} (${meta.rhythm || "no rhythm tag"}) `,
+          }),
+          ...[
+            [bpm, "Use"],
+            [bpm * 2, "×2"],
+            [Math.round(bpm / 2), "÷2"],
+          ].map(([b, label]) =>
+            Object.assign(document.createElement("button"), {
+              textContent: `${label} ${b}`,
+              onclick: () => setBpm(b),
+            }),
+          ),
+        );
+        if (best.length >= 2) setBpm(bpm); // confident: apply right away
+      }
+
+      function renderHits() {
+        $("bpmHits").textContent = "";
+        hits.forEach((h) => {
+          const row = document.createElement("div");
+          row.className = "hit";
+          row.innerHTML = `<img alt=""><span class="name"></span><span class="src"></span><button class="play">▶</button><button class="det">Detect</button><span class="res"></span>`;
+          row.querySelector("img").src = h.img ?? "";
+          row.querySelector(".name").textContent = h.name;
+          row.querySelector(".src").textContent = h.src;
+          if (!titleMatches(h)) {
+            row.style.opacity = 0.55;
+            row.title =
+              "Title differs from the song: probably a different song";
+          }
+          row.querySelector(".play").onclick = (e) => {
+            const same = player.src === h.preview && !player.paused;
+            document
+              .querySelectorAll(".hit .play")
+              .forEach((b) => (b.textContent = "▶"));
+            if (same) return player.pause();
+            player.src = h.preview; // <audio> doesn't need CORS, play directly
+            player.play();
+            e.target.textContent = "⏸";
+          };
+          row.querySelector(".det").onclick = () => detectHit(h, row);
+          h.row = row;
+          $("bpmHits").append(row);
+        });
+      }
+
+      async function runSearch() {
+        const q = $("bpmQuery").value.trim();
+        if (!q) return;
+        $("bpmSummary").textContent = "Searching…";
+        hits = await searchSamples(q).catch(() => []);
+        renderHits();
+        $("bpmSummary").textContent = hits.length
+          ? 'Pick the right song: ▶ to listen, Detect to measure. Or "Detect top matches".'
+          : "Nothing found — try fewer words (just the song name).";
+        return hits;
+      }
+
+      $("bpmOpen").onclick = () => {
+        const p = $("bpmPanel");
+        p.hidden = !p.hidden;
+        if (p.hidden) return player.pause();
+        const q = [title.replace(/^['‘’\s]+|[|\s]+$/g, ""), meta.singer]
+          .filter(Boolean)
+          .join(" ");
+        if (q && q !== $("bpmQuery").value) {
+          $("bpmQuery").value = q;
+          runSearch();
+        }
+        $("bpmQuery").focus();
+      };
+      $("bpmClose").onclick = () => {
+        $("bpmPanel").hidden = true;
+        player.pause();
+      };
+      $("bpmSearch").onclick = runSearch;
+      $("bpmQuery").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") runSearch();
+      });
+      $("bpmAuto").onclick = async () => {
+        if (!hits.length && !(await runSearch())?.length) return;
+        // only samples whose title matches the song: a wrong song that "agrees" is worse than no answer
+        const top = ["Apple", "Deezer"]
+          .map((s) => hits.find((h) => h.src === s && titleMatches(h)))
+          .filter(Boolean);
+        if (!top.length)
+          return ($("bpmSummary").textContent =
+            `No result titled "${title}" — try another search, or ▶ listen and Detect one manually.`);
+        await Promise.all(top.map((h) => detectHit(h, h.row)));
+      };
+      player.onended = () =>
+        document
+          .querySelectorAll(".hit .play")
+          .forEach((b) => (b.textContent = "▶"));
+
+      // Restore the last song on startup.
+      try {
+        const saved = JSON.parse(localStorage.getItem(SAVE_KEY) ?? "null");
+        if (saved?.text) {
+          $("text").value = saved.text;
+          $("url").value = saved.url ?? "";
+          transpose = saved.transpose ?? 0;
+          $("tr").textContent = transpose;
+          if (saved.bpm) $("bpm").value = saved.bpm;
+          loadText(saved.text, saved.title, saved.meta);
+          if (saved.url) loadVersions(saved.url);
+        }
+      } catch {}
+    </script>
+  </body>
 </html>
