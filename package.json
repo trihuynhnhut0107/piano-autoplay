@@ -1,0 +1,28 @@
+{
+  "name": "piano-autoplay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt build",
+    "dev": "nuxt dev",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare",
+    "check": "node check.ts",
+    "typecheck": "nuxt typecheck"
+  },
+  "dependencies": {
+    "@nuxt/fonts": "1.2.2",
+    "@nuxt/icon": "2.6.5",
+    "@nuxtjs/i18n": "10.8.0",
+    "nuxt": "^4.7.1",
+    "tone": "^15.1.22",
+    "vue": "^3.5.47",
+    "vue-router": "^5.6.1"
+  },
+  "devDependencies": {
+    "@iconify-json/lucide": "^1.2.164",
+    "typescript": "^6.0.3",
+    "vue-tsc": "^3.3.14"
+  }
+}

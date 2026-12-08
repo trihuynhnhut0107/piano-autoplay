@@ -1,6 +1,6 @@
 # Chord timing: where chords fall and how long they last
 
-Our own notes on the songwriting and theory rules that `timing.js` uses to turn a chord sheet
+Our own notes on the songwriting and theory rules that `shared/utils/timing.ts` uses to turn a chord sheet
 (`[C]lyrics [G]more`) into chord lengths. They draw on the topics Berklee teaches in its songwriting
 courses (prosody, phrase length, harmonic rhythm: Pattison, Kachulis, Perricone) and in its
 Music Theory 101/Book 1 material (meter, phrases, cadences), checked against open theory texts.
@@ -18,8 +18,21 @@ reliable enough to compute.
 
 ## 2. Meter and strong beats (theory basics)
 
-- A bar has a fixed number of beats: 4/4 is the default for pop, ballad, bolero, slow rock and
-  disco, and 3/4 is used for valse/waltz/boston. `meterOf(rhythm)` reads hopamchuan's rhythm tag.
+- A bar has a fixed number of beats. `meterOf(rhythm)` reads the time signature from hopamchuan's
+  rhythm tag; the player's Time setting overrides it:
+  - **4/4** (default): pop, ballad, bolero, slow, disco…
+  - **3/4**: valse/waltz, boston.
+  - **12/8**: slow rock, blues/shuffle. It's a compound meter: 4 beats per bar, each a dotted quarter
+    split into 3 eighths. BPM counts the dotted quarter (the beat you tap), so the lyric fit sees
+    4 beats per bar, and the accompaniment plays triplet eighths. A 6/8 song plays as 12/8 (two 6/8 bars).
+- **Accompaniment follows the meter** (`usePiano.ts`). Ballad: 4/4 bass on 1 & 3 with the chord on
+  2 and 4 (echoed on their "and"s); 3/4 "oom-pah-pah" (bass on 1, chord on 2 and 3); 12/8 bass on 1 & 3 with chord triplets
+  between. Arpeggio: 8 eighths up and down over a 4/4 bar, 6 over a 3/4 bar or two 12/8 beats.
+  The alternating bass is root then **the root's fifth** (`bassFifth`), even over a slash bass: C/E
+  plays E then G. The comping pattern counts from the song's first downbeat, not from each chord, so
+  a chord that starts on beat 3 doesn't restart the bar's pattern there.
+- In 12/8 the Find BPM search range is 40–80 (the dotted quarter). The tempo detector itself still
+  scores duple pulses only (see "Not done yet").
 - Beats differ in weight. In 4/4, beat 1 is strongest, beat 3 next, and beats 2 and 4 are weak. In 3/4,
   only beat 1 is strong.
 - **Chords change on strong beats.** Most changes fall on beat 1, then on beat 3 in 4/4.
@@ -27,7 +40,9 @@ reliable enough to compute.
   and a sheet can't show it.
 
 → We snap every change to a **bar line**, or to a **half-bar** (beat 3 in 4/4) only when a line has more chords than bars.
-  In 3/4 there is no half-bar, so changes snap to bars only.
+  3/4 has no strong mid-bar beat, but its bars pair up (a strong bar, then a weak one: hypermeter),
+  so a 3/4 line is fitted in pairs of bars, as if each pair were one 6/4 bar whose "half-bar" is the
+  second bar. The rules in §7 then apply one level up.
 
 ## 3. Phrase length (songwriting form)
 
@@ -35,12 +50,26 @@ reliable enough to compute.
   or 2 × 4). Balanced, power-of-two lengths are the norm. Odd lengths (3 or 5 bars) exist as
   deliberate asymmetry but are the exception.
 - Phrase length tends to stay the same through a section, so one length per song is a good default.
-- In sung pop, about **one syllable lands per beat** on average, so a line's syllable count suggests its bar count.
-  Vietnamese makes this easy: one written word is one syllable.
+- **BPM counts the beat (the tactus)**, the pulse people tap their foot to. The time signature says how
+  beats group into bars. Drum feel (half-time, double-time) doesn't change bar length; what tells a
+  listener where the bar is, more than the drums, is the **harmonic rhythm** (chords tend to change
+  every bar) and **absolute time** (bars cluster around 2 seconds). Source: de Clercq, "Measuring a
+  Measure", *Music Theory Online* 22.3 (2016).
+- So a tempo is ambiguous by a factor of 2 (61 or 122 BPM is the same song), and what the ear holds
+  steady is seconds, not beats. A sung syllable lasts roughly as long at any tempo: averaged over a
+  line, with held notes and breaths, about **2 syllables per second**. Slow ballads (60–80 BPM) set
+  lyrics in eighth notes, 2 syllables per beat; mid and up-tempo songs (100+ BPM) about 1 per beat.
+  Vietnamese makes counting easy: one written word is one syllable.
 
-→ `autoBars`: bars per line = the next power of two ≥ (median syllables per line ÷ beats per bar),
-  capped at 4. An 8-syllable line in 4/4 gets 2 bars. The Timing menu can override this with
-  1, 2 or 4 bars per line.
+→ `syllablesPerBeat(bpm)` = the power of two nearest 2.1 × 60 ÷ BPM: 2 below ~85 BPM, 1 above, ½ above
+  ~180. Doubling the BPM halves it, so the fitted chords last the same seconds whichever octave the
+  tempo was counted in, and the BPM detector's octave choice can't throw the lyric fit off.
+→ `autoBars`: bars per line = the next power of two ≥ median syllables per line ÷ syllables per beat ÷
+  beats per bar, capped at 4 (8 in 3/4, whose bars are half as long and pair up). An 8-syllable line in 4/4 gets 1 bar at 72 BPM and 2 bars at 120 BPM:
+  3.3s or 4s. The Timing menu can override this with 1, 2 or 4 bars per line.
+- Tried and dropped: measuring chord lengths in the 30s store preview (chromagram, labelling with the
+  sheet's chords). On real mixes with vocals and drums, the measured lengths and even the detected
+  key swung with the tuning, so they couldn't be trusted to set the timing.
 
 ## 4. Harmonic rhythm (how often chords change)
 
@@ -74,35 +103,97 @@ reliable enough to compute.
 - We don't yet use chord function for timing. Possible next step: give a V→I at a line end the
   final bar outright. See "Not done yet".
 
-## 7. The algorithm (`timing.js`)
+## 7a. Auto timing from the recording's length (`lengthBeats`)
 
-For each sheet line:
+Bars are hard to read from lyrics alone; the recording says how many there are. When the song's
+length is known (Find BPM takes it from the Apple Music / Deezer track, or type it in the Length
+field), Timing **Auto** gives every chord the same length and the lyrics are only for singing along:
+
+- total bars = length × BPM ÷ 60 ÷ beats per bar (4:00 at 72 BPM in 4/4 = 72 bars);
+- every chord chip counts, a chord repeated in a row (`…[Cmaj7]vui` / `[Cmaj7]Bước…`) too: each
+  keeps the normal length;
+- bars per chord = total ÷ chords, rounded to ½, 1, 2 or 4 bars (at least 1 in 3/4). The rounding
+  keeps changes on bar or half-bar lines and absorbs the intro, outro and repeats the sheet leaves
+  out (72 bars over 90 chords is 0.8 → 1 bar).
+
+Chord-only lines (intro, breaks, `[N.C.]` rests) keep a bar per chord, as written; the sung chords
+share the rest of the recording.
+
+Without a length, Auto falls back to Fit lyrics (below). Doubling the BPM doubles the bars per chord,
+so a chord lasts the same number of seconds either way.
+
+## 7. The algorithm (`shared/utils/timing.ts`, `shared/utils/rounds.ts`)
+
+**Time first.** The time signature and bars per line fix each line's length; the chords are fitted
+into that grid, never the other way round. Real songs keep their chord changes regular even where
+the words are crowded (singers sing extra syllables faster), so syllables only choose between
+regular splits. Weighting chords by syllables alone made chords late: two verse lines of "Bí kíp
+sinh tồn" with the same chords came out `2 2 4 4 4` and `2 2 8 2 2`.
+
+**Chord roles** (`chordRoles`, one per chord):
+
+- **Key:** the sheet's `Tone:` line, else its most common chord. A minor key reads as its relative
+  major (Am → C), so minor rounds are rotations of major ones.
+- **Rounds (vòng hợp âm):** a line's chords, as roots relative to the key (quality ignored, so Em7,
+  Em and E7 are all "3"), consecutive repeats merged, are matched against common rounds, cyclically
+  (any rotation counts). A run of **3+ chords** following one round is a match; the longest wins,
+  the earliest on ties. Built-in rounds (Open Music Theory pop schemas, Berklee, JustinGuitar,
+  Wikipedia's list of chord progressions, plus common Vietnamese ballad loops):
+
+  | Round | Degrees | In C |
+  | --- | --- | --- |
+  | Axis / "four chords" | 1 5 6 4 | C G Am F |
+  | Doo-wop | 1 6 4 5 | C Am F G |
+  | Ballad | 1 3 4 5 | C Em F G |
+  | | 1 3 2 5 | C Em Dm G |
+  | Royal road | 4 5 3 6 | F G Em Am |
+  | Circle | 6 2 5 1 | Am Dm G C |
+  | ii–V–I | 2 5 1 | Dm G C |
+  | Three-chord | 1 4 5 | C F G |
+  | Canon | 1 5 6 3 4 1 4 5 | C G Am Em F C F G |
+  | Lament (minor) | 6 5 4 3 | Am G F E |
+  | "Just the two of us" | 4 3 6 | F E7 Am |
+
+- **The song's own loop:** when no built-in round matches a line, a sequence that appears as a whole
+  line on 2+ lines of the song is tried as a round.
+- **main** = chords before or in the matched run. **deco** = chords after it (passing chords and
+  turnarounds that lead on, like `[C]nhất [Dm7]-[E7]-`). A line's opening chords stay main even
+  before a run: a long first chord isn't a passing one. No match: every chord is main.
+
+**Beats**, for each sheet line:
 
 1. **Chordless lyric line** (≥3 syllables, not a header such as `Verse 2:` / `[Chorus]`): the previous
    chord rings on for one full line (`bars × beatsPerBar`).
 2. **Chord-only line** (intro, interlude, `[F]-[Em7]`): **one bar per chord**.
-3. **Lyric line with chords** (`fitLine`):
-   - Weight per chord = syllables sung over it, plus `HOLD` for the last chord.
-   - Grid = bar if chords ≤ bars, else half-bar. If chords > 2 per bar, double the bars.
-   - Each chord starts at the grid slot nearest its share of the weight. Each chord gets
-     at least one slot and leaves room for the chords after it.
+3. **Lyric line with chords:**
+   - Main chords split the line (`fitLine`). Weight = syllables over the chord and its decorations,
+     plus `HOLD` for the last one. Grid = bar if main chords ≤ bars, else half-bar; more than 2 per
+     bar doubles the line (the one case where chords lengthen a line). 3/4 fits bar pairs.
+   - Every slot is **regular**: ½, 1, 2 or 4 bars, starting on a matching boundary (a 2-bar chord
+     starts on bar 1 or 3). The DP picks the regular starts closest to the syllable shares; ties go
+     to the later change (§4). No 1½-bar or 3-bar chords, and no change held from beat 3 over a
+     bar line.
+   - Decorations take half of the main chord before them (`splitHost`), a whole beat each where
+     that fits, half beats when it doesn't; the line's length never changes.
 
-Worked examples (they are also in `check.mjs`):
+Worked examples (they are also in `check.ts`):
 
 | Line (4/4) | Bars | Beats per chord | Why |
 |---|---|---|---|
 | `[C]Một hai [G]ba bốn [Am]năm sáu [F]bảy tám` | 2 (auto) | 2 2 2 2 | 4 chords in 2 bars → half-bars |
 | `[C]a a a a [G]a a [D]a a` | 2 | 4 2 2 | 4 : 2 : 2+hold → changes on half-bars 0, 2, 3 |
-| `[C]a a [G]a a` | 4 | 4 12 | the held phrase end pulls G to bar 2 |
-| same, in 3/4 | 2→4 | 6 3 3 | no half-bar, so the phrase stretches |
+| `[C]a a [G]a a` | 4 | 8 8 | 1 + 3 bars isn't regular |
+| same, in 3/4 | 2→4 | 6 3 3 | bars pair up: 3 chords in one pair would need halves of a bar |
+| verse lines (`Tone [C]`, I–iii–IV–V–I) | 4 | 2 2 4 4 4 every line | same regular split whatever the words |
+| `Đã để [Fmaj7]dành cho nhau những [G]thứ chân thành [C]nhất [Dm7]-[E7]-` | 4 | 8 4 2 1 1 | IV V I round; Dm7 E7 take half of C's bar |
 
 ## 8. Fixing it when it's wrong
 
 - The superscript number on each chord chip is its length in beats, so a bad fit shows before you play.
 - To change timing, **move the chord** to the right word (✎ Edit chords). Placement drives timing.
-- Use the Timing menu to override bars per line, or choose Even to go back to the old fixed beats-per-chord.
+- Use the Timing menu to override bars per line, or choose Even for a fixed ½, 1 or 2 bars per chord.
 
-## 9. Filling in missing chord names (`fill.js`, ✨ Fill chords)
+## 9. Filling in missing chord names (`shared/utils/fill.ts`, ✨ Fill chords)
 
 Sheets often write chords only the first time: verse 2 under verse 1's progression, a repeated
 chorus with bare lyrics. Songwriting convention makes this predictable: **a song re-uses its
@@ -125,6 +216,16 @@ The button appears only when there are bare lyric lines to fill and the song has
 from. The result goes through the normal edit history (Undo), and the timing rules (§7) then apply as usual.
 
 ## Not done yet
+
+- **Theory vs estimate.** The rules above are standard theory (meter, strong beats, phrase lengths,
+  harmonic rhythm, prosody, hypermeter, common rounds). Our own estimates, not theory: 2.1 sung
+  syllables per second, `HOLD` = 2, "decorations take half the chord before them", and the
+  round list itself. Tune them if songs consistently feel rushed or dragged.
+- Compound-meter tempo detection: `detectBpm` scores beat, 2- and 4-beat periods plus a half-beat
+  subdivision, which assumes duple time. In 12/8 the confusion is 3 : 1 (eighth vs dotted quarter),
+  which octave folding can't fix; score the third-beat subdivision when the meter is 12/8.
+- Same progression, same rhythm: not forced. Regular slots and rounds make repeated lines agree in
+  most songs; a pair can still differ when one line's syllables tip the DP to another regular split.
 
 - Chord-function rules (cadence detection, V→I gets the final bar). Add these when a song that shows
   the problem turns up.
