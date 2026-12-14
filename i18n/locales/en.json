@@ -73,7 +73,7 @@
     "transposeUp": "Transpose up",
     "autoAdvance": "Auto-advance",
     "meter": "Time",
-    "meterTitle": "Time signature: sets the bar length the chords are fitted to and the accompaniment pattern (4/4 ballad, 3/4 waltz, 12/8 slow rock). Auto reads the song's rhythm.",
+    "meterTitle": "Time signature: sets the bar length the chords are fitted to and the accompaniment pattern (e.g. 4/4 ballad, 3/4 waltz, 12/8 slow rock; also 2/4, 5/4, 6/4, 7/4, 6/8, 9/8). Auto reads the song's rhythm.",
     "meterAuto": "Auto · {meter}",
     "evenHalf": "Even · ½ bar",
     "length": "Length",

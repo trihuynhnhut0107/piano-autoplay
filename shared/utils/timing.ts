@@ -35,32 +35,88 @@ export function isSungText(text: string): boolean {
 
 const nextPow2 = (x: number) => 2 ** Math.ceil(Math.log2(Math.max(1, x)));
 
-/** Time signatures the player can arrange for. */
-export type Meter = '4/4' | '3/4' | '12/8';
-
 /**
  * How a time signature counts. `beatsPerBar` counts the beat BPM measures (in 12/8 the dotted
  * quarter, so 4), `subdivision` is how many eighths fill one beat: 2 (simple) or 3 (compound).
+ * `groups` splits the bar's beats where the bass falls (4/4 = 2+2: bass on 1 and 3; 5/4 = 3+2).
  */
 export interface MeterInfo {
   beatsPerBar: number;
   subdivision: number;
+  groups: number[];
 }
 
-export const METERS: Record<Meter, MeterInfo> = {
-  '4/4': { beatsPerBar: 4, subdivision: 2 },
-  '3/4': { beatsPerBar: 3, subdivision: 2 },
-  '12/8': { beatsPerBar: 4, subdivision: 3 },
-};
+// ponytail: the usual simple and compound meters; odd eighth meters (5/8, 7/8) would need an
+// eighth-note beat, add them when a song needs one
+export const METERS = {
+  '2/4': { beatsPerBar: 2, subdivision: 2, groups: [2] },
+  '3/4': { beatsPerBar: 3, subdivision: 2, groups: [3] },
+  '4/4': { beatsPerBar: 4, subdivision: 2, groups: [2, 2] },
+  '5/4': { beatsPerBar: 5, subdivision: 2, groups: [3, 2] },
+  '6/4': { beatsPerBar: 6, subdivision: 2, groups: [3, 3] },
+  '7/4': { beatsPerBar: 7, subdivision: 2, groups: [2, 2, 3] },
+  '6/8': { beatsPerBar: 2, subdivision: 3, groups: [2] },
+  '9/8': { beatsPerBar: 3, subdivision: 3, groups: [3] },
+  '12/8': { beatsPerBar: 4, subdivision: 3, groups: [2, 2] },
+} satisfies Record<string, MeterInfo>;
+
+/** Time signatures the player can arrange for. */
+export type Meter = keyof typeof METERS;
+
+/** Even bars split in half on a strong beat; odd ones (3/4, 5/4, 9/8) have no half-bar. */
+export const hasHalfBar = (m: Meter) => METERS[m].beatsPerBar % 2 === 0;
 
 /**
- * Time signature from a hopamchuan rhythm tag: valse/boston are 3/4, slow rock and blues swing in
- * 12/8 (four beats of three eighths), everything else (ballad, bolero, pop…) is 4/4.
+ * Time signature from a hopamchuan rhythm tag: a signature written in it ("6/8") wins; valse/boston
+ * are 3/4, paso doble/march/polka 2/4, slow rock and blues swing in 12/8 (four beats of three
+ * eighths), everything else (ballad, bolero, pop…) is 4/4.
  */
 export function meterOf(rhythm = ''): Meter {
+  const written = /\d+\/\d+/.exec(rhythm)?.[0];
+  if (written && written in METERS) return written as Meter;
   if (/valse|waltz|boston/i.test(rhythm)) return '3/4';
+  if (/paso|march|polka/i.test(rhythm)) return '2/4';
   if (/slow\s*rock|blues|shuffle/i.test(rhythm)) return '12/8';
   return '4/4';
+}
+
+export type CompPart = 'root' | 'fifth' | 'chord';
+
+/**
+ * The comping pattern, by eighth `e` within bar number `bar`: bass (root, then the fifth) on each
+ * beat group's first beat, chord between. Groups of 2 beats play the 4/4 ballad (chord on the weak
+ * beat, echoed on its "and"), longer groups the waltz "oom-pah-pah", compound beats triplets.
+ * A bar of one group alternates root and fifth by bar instead.
+ * @returns what to play, or null for a rest
+ */
+export function compHit(info: MeterInfo, e: number, bar: number):
+  { part: CompPart; velocity: number } | null {
+  const { subdivision, groups } = info;
+  const beat = Math.floor(e / subdivision);
+  const off = e % subdivision;
+  let g = 0;
+  let start = 0;
+  while (beat >= start + groups[g]!) start += groups[g++]!;
+  const k = beat - start; // beat within the group
+  if (k === 0 && off === 0) {
+    const fifth = g > 0 || (groups.length === 1 && bar % 2 === 1);
+    return { part: fifth ? 'fifth' : 'root', velocity: 0.75 };
+  }
+  if (subdivision === 3) return { part: 'chord', velocity: off ? 0.35 : 0.5 };
+  if (groups[g] === 2) return k ? { part: 'chord', velocity: off ? 0.35 : 0.5 } : null;
+  return off ? null : { part: 'chord', velocity: k === 1 ? 0.5 : 0.4 };
+}
+
+const MAX_ARPEGGIO = 9; // eighths: up and down over 5 notes (bass + 4) peaks at the 5th eighth
+
+/**
+ * Arpeggio cycle, as indexes into [bass, up0, up1, up2, up3]: up and down over one bar (8 eighths
+ * in 4/4, 6 in 3/4), or over the first beat group when the bar is longer (two 12/8 beats).
+ */
+export function arpeggioCycle({ beatsPerBar, subdivision, groups }: MeterInfo): number[] {
+  const bar = beatsPerBar * subdivision;
+  const len = bar <= MAX_ARPEGGIO ? bar : groups[0]! * subdivision;
+  return Array.from({ length: len }, (_, i) => Math.min(i, len - i));
 }
 
 interface PhraseChord {
@@ -261,7 +317,7 @@ export interface LengthOptions {
 
 /**
  * Bars each chord lasts when the recording's bars are shared evenly by the sheet's chord changes,
- * rounded to ½, 1, 2 or 4 bars (1 at least in 3/4, which has no half-bar). The rounding keeps every
+ * rounded to ½, 1, 2 or 4 bars (1 at least in odd meters, which have no half-bar). The rounding keeps every
  * change on a bar or half-bar line and absorbs what the sheet leaves out (intro, outro, repeats).
  * @param changes chord chips on the sheet
  * @returns bars per chord; 0 when the length, tempo or chords are missing

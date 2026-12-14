@@ -36,8 +36,8 @@ const summary = ref<BpmSummary | null>(null);
  */
 function bpmRange(): { min: number; max: number } {
   const { meta, meter } = useSong();
-  // 12/8 counts the dotted quarter (slow rock ~40–75), not the eighth-note pulse the drums play
-  if (meter.value === '12/8') return { min: 40, max: 80 };
+  // x/8 counts the dotted quarter (slow rock ~40–75), not the eighth-note pulse the drums play
+  if (METERS[meter.value].subdivision === 3) return { min: 40, max: 80 };
   const r = meta.value.rhythm;
   if (/ballad|slow|bolero|blues/i.test(r)) return { min: 55, max: 110 };
   if (/valse|waltz/i.test(r)) return { min: 80, max: 160 };

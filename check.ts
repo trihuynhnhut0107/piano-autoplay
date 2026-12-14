@@ -6,7 +6,7 @@ import { addBreakBar, bassFifth, parseChord, parseSong, snapToWordGap, songText,
 import type { Segment } from './shared/utils/chords.ts';
 import { fillChords } from './shared/utils/fill.ts';
 import { chordRoles, songTonic } from './shared/utils/rounds.ts';
-import { barsPerChord, chordBeats, formatSeconds, lengthBeats, meterOf, parseSeconds, splitHost, syllables, syllablesPerBeat } from './shared/utils/timing.ts';
+import { METERS, arpeggioCycle, barsPerChord, chordBeats, compHit, formatSeconds, lengthBeats, meterOf, parseSeconds, splitHost, syllables, syllablesPerBeat } from './shared/utils/timing.ts';
 import type { TimingOptions } from './shared/utils/timing.ts';
 
 // parseChord that must succeed, so the asserts below can read its fields
@@ -53,6 +53,9 @@ assert.equal(snapToWordGap('trái tim', 7), 8);  // 'ti|m' -> end
   assert.equal(meterOf('Slow Rock'), '12/8');
   assert.equal(meterOf('Slow'), '4/4'); // slow = slow ballad, not slow rock
   assert.equal(meterOf(''), '4/4');
+  assert.equal(meterOf('Paso Doble'), '2/4');
+  assert.equal(meterOf('Ballad 6/8'), '6/8'); // a written signature wins
+  assert.equal(meterOf('Valse 5/8'), '3/4'); // unknown signature: falls back to the tag
   // 4 chords over 8 syllables -> auto 2 bars, one chord per half-bar
   assert.deepEqual(beats('[C]Một hai [G]ba bốn [Am]năm sáu [F]bảy tám'), [2, 2, 2, 2]);
   // 3 chords, 2 bars: weights 4,2,2+hold -> starts at half-bars 0,2,3
@@ -196,3 +199,26 @@ assert.equal(snapToWordGap('trái tim', 7), 8);  // 'ti|m' -> end
   assert.deepEqual(used.filter((k) => !en.has(k)), [], 'keys used in app/ but missing in the locales');
 }
 console.log('ok');
+
+{
+  // comping, one bar of eighths: R/F = root/fifth bass, number = chord velocity, . = rest
+  const bar = (m: keyof typeof METERS, n = 0) => {
+    const { beatsPerBar, subdivision } = METERS[m];
+    return Array.from({ length: beatsPerBar * subdivision }, (_, e) => {
+      const h = compHit(METERS[m], e, n);
+      return !h ? '.' : h.part === 'chord' ? h.velocity : h.part[0]!.toUpperCase();
+    }).join(' ');
+  };
+  assert.equal(bar('4/4'), 'R . 0.5 0.35 F . 0.5 0.35'); // ballad: bass on 1 & 3
+  assert.equal(bar('3/4'), 'R . 0.5 . 0.4 .'); // oom-pah-pah
+  assert.equal(bar('3/4', 1), 'F . 0.5 . 0.4 .'); // fifth on every other bar
+  assert.equal(bar('12/8'), 'R 0.35 0.35 0.5 0.35 0.35 F 0.35 0.35 0.5 0.35 0.35');
+  assert.equal(bar('5/4'), 'R . 0.5 . 0.4 . F . 0.5 0.35'); // 3+2
+  assert.equal(bar('6/8', 1), 'F 0.35 0.35 0.5 0.35 0.35');
+  for (const [m, info] of Object.entries(METERS)) {
+    assert.equal(info.groups.reduce((a, b) => a + b), info.beatsPerBar, m);
+    assert.ok(arpeggioCycle(info).every((k) => k >= 0 && k <= 4), m); // 5 notes to climb
+  }
+  assert.deepEqual(arpeggioCycle(METERS['4/4']), [0, 1, 2, 3, 4, 3, 2, 1]);
+  assert.deepEqual(arpeggioCycle(METERS['12/8']), [0, 1, 2, 3, 2, 1]);
+}

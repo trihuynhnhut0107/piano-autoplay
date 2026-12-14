@@ -155,7 +155,7 @@ function fromTop() {
             <option value="auto">{{ autoLabel }}</option>
             <option value="fit">{{ t('player.fit') }}</option>
             <option v-for="n in [1, 2, 4]" :key="n" :value="`fit${n}`">{{ t('player.fitBars', { n }, n) }}</option>
-            <option v-if="meter !== '3/4'" value="e2">{{ t('player.evenHalf') }}</option>
+            <option v-if="hasHalfBar(meter)" value="e2">{{ t('player.evenHalf') }}</option>
             <option v-for="n in [1, 2]" :key="n" :value="`e${n * 4}`">{{ t('player.even', { n }, n) }}</option>
           </select>
         </label>

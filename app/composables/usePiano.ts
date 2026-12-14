@@ -6,7 +6,7 @@ import type { Meter } from '#shared/utils/timing';
 const SAMPLE_BASE = 'https://tonejs.github.io/audio/salamander/';
 const ROLL = 0.006; // seconds between notes of a pressed chord: tiny strum; 0 = all at once
 const TAP_SECONDS = 0.25; // a press shorter than this rings for one beat instead of stopping
-// Transport ticks per beat: a sixth of a beat ('16t') serves both 2 eighths (4/4, 3/4) and 3 (12/8).
+// Transport ticks per beat: a sixth of a beat ('16t') serves both 2 eighths (x/4) and 3 (x/8).
 const TICKS_PER_BEAT = 6;
 
 const playing = ref(false);
@@ -44,31 +44,13 @@ function hit(midis: number[], dur: Tone.Unit.Time, time: number, velocity = 0.7)
   getPiano().triggerAttackRelease(midis.map(note), dur, time, velocity);
 }
 
-// Arpeggio cycles: indexes into [bass, up0, up1, up2, up3]. 4/4 climbs over a whole bar; 3/4 fits
-// one bar of six eighths; 12/8 rolls over every two beats (three eighths each), the slow-rock feel.
-const ARPEGGIO: Record<Meter, number[]> = {
-  '4/4': [0, 1, 2, 3, 4, 3, 2, 1],
-  '3/4': [0, 1, 2, 3, 2, 1],
-  '12/8': [0, 1, 2, 3, 2, 1],
-};
-
-// Ballad/comping pattern, by eighth `e` within the bar: bass on the strong beats, chord between.
+// Ballad/comping pattern, by eighth `e` within the bar (`compHit`): bass on the strong beats, chord between.
 function comp(meter: Meter, c: Chord, e: number, bar: number, time: number) {
+  const h = compHit(METERS[meter], e, bar);
+  if (!h) return;
   const { bass, tones } = voicing(c);
-  const fifth = bassFifth(c);
-  if (meter === '3/4') {
-    // waltz "oom-pah-pah": bass on 1 (root, fifth on every other bar), chord on 2 and 3
-    if (e === 0) hit([bar % 2 ? fifth : bass], '4n', time, 0.75);
-    else if (e === 2 || e === 4) hit(tones, '8n', time, e === 2 ? 0.5 : 0.4);
-  } else if (meter === '12/8') {
-    // slow rock: bass on beats 1 and 3, chord triplets on every other eighth
-    if (e === 0 || e === 6) hit([e ? fifth : bass], '4n', time, 0.75);
-    else hit(tones, '8n', time, e % 3 ? 0.35 : 0.5);
-  } else if (e % 4 === 0) {
-    hit([e ? fifth : bass], '4n', time, 0.75); // 4/4: bass on 1 & 3 (root, then fifth)
-  } else if (e % 4 >= 2) {
-    hit(tones, '8n', time, e % 4 === 2 ? 0.5 : 0.35); // chord on 2 and 4, echoed on their "and"s
-  }
+  if (h.part === 'chord') hit(tones, '8n', time, h.velocity);
+  else hit([h.part === 'fifth' ? bassFifth(c) : bass], '4n', time, h.velocity);
 }
 
 /**
@@ -85,7 +67,7 @@ function playStep(c: Chord, s: number, time: number, len: number, at: number) {
     if (s === 0) hit([bass, ...tones], (len / subdivision) * Tone.Time('4n').toSeconds(), time, 0.7);
   } else if (style.value === 'arpeggio') {
     const up = tones.length > 3 ? tones.slice(0, 4) : [...tones, (tones[0] ?? 0) + 12];
-    const cycle = ARPEGGIO[meter.value];
+    const cycle = arpeggioCycle(METERS[meter.value]);
     const k = s % cycle.length;
     hit([[bass, ...up][cycle[k] ?? 0] ?? bass], k ? '4n' : '2n', time, k ? 0.5 : 0.75);
   } else {

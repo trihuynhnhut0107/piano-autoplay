@@ -73,7 +73,7 @@
     "transposeUp": "Nâng tông",
     "autoAdvance": "Tự chuyển hợp âm",
     "meter": "Nhịp",
-    "meterTitle": "Số chỉ nhịp: quyết định độ dài ô nhịp để chia hợp âm và kiểu đệm (4/4 ballad, 3/4 valse, 12/8 slow rock). Tự động đọc theo điệu của bài.",
+    "meterTitle": "Số chỉ nhịp: quyết định độ dài ô nhịp để chia hợp âm và kiểu đệm (vd. 4/4 ballad, 3/4 valse, 12/8 slow rock; cả 2/4, 5/4, 6/4, 7/4, 6/8, 9/8). Tự động đọc theo điệu của bài.",
     "meterAuto": "Tự động · {meter}",
     "evenHalf": "Đều · ½ ô nhịp",
     "length": "Độ dài bài",

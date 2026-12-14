@@ -54,9 +54,9 @@ const scrollRequest = ref(0); // bumped when the current chord should be scrolle
 /** The song's time signature: picked in the settings, else read from its rhythm tag. */
 const meter = computed<Meter>(() =>
   meterChoice.value === 'auto' ? meterOf(meta.value.rhythm) : meterChoice.value);
-// 3/4 has no half-bar: "Even · ½ bar" isn't offered there, so it becomes 1 bar
+// odd meters have no half-bar: "Even · ½ bar" isn't offered there, so it becomes 1 bar
 watch(meter, (m) => {
-  if (m === '3/4' && timing.value === 'e2') timing.value = 'e4';
+  if (!hasHalfBar(m) && timing.value === 'e2') timing.value = 'e4';
 });
 
 const chordAt = (i: number) => parseChord(song.value.chords[i] ?? '', transpose.value);

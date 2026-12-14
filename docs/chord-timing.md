@@ -20,18 +20,25 @@ reliable enough to compute.
 
 - A bar has a fixed number of beats. `meterOf(rhythm)` reads the time signature from hopamchuan's
   rhythm tag; the player's Time setting overrides it:
+  - A signature written in the tag ("Ballad 6/8") wins when the player knows it.
   - **4/4** (default): pop, ballad, bolero, slow, disco…
   - **3/4**: valse/waltz, boston.
+  - **2/4**: paso doble, march, polka.
   - **12/8**: slow rock, blues/shuffle. It's a compound meter: 4 beats per bar, each a dotted quarter
     split into 3 eighths. BPM counts the dotted quarter (the beat you tap), so the lyric fit sees
-    4 beats per bar, and the accompaniment plays triplet eighths. A 6/8 song plays as 12/8 (two 6/8 bars).
-- **Accompaniment follows the meter** (`usePiano.ts`). Ballad: 4/4 bass on 1 & 3 with the chord on
-  2 and 4 (echoed on their "and"s); 3/4 "oom-pah-pah" (bass on 1, chord on 2 and 3); 12/8 bass on 1 & 3 with chord triplets
-  between. Arpeggio: 8 eighths up and down over a 4/4 bar, 6 over a 3/4 bar or two 12/8 beats.
+    4 beats per bar, and the accompaniment plays triplet eighths. 6/8 and 9/8 count the same way
+    (2 and 3 dotted-quarter beats).
+  - 5/4, 6/4 and 7/4 are only picked by hand. Odd eighth meters (5/8, 7/8) aren't supported yet.
+- **Accompaniment follows the meter** (`compHit` in `timing.ts`). Each meter splits its bar into beat
+  groups (`METERS[m].groups`: 4/4 = 2+2, 5/4 = 3+2, 7/4 = 2+2+3); the bass (root, then fifth) falls
+  on each group's first beat. Groups of 2 play the ballad (chord on the weak beat, echoed on its
+  "and"), longer groups the waltz "oom-pah-pah", compound beats chord triplets. A bar of one group
+  (2/4, 3/4, 6/8, 9/8) alternates root and fifth by bar. Arpeggio (`arpeggioCycle`): up and down over
+  a bar of up to 9 eighths (8 in 4/4, 6 in 3/4), else over the first group (two 12/8 beats).
   The alternating bass is root then **the root's fifth** (`bassFifth`), even over a slash bass: C/E
   plays E then G. The comping pattern counts from the song's first downbeat, not from each chord, so
   a chord that starts on beat 3 doesn't restart the bar's pattern there.
-- In 12/8 the Find BPM search range is 40–80 (the dotted quarter). The tempo detector itself still
+- In compound meters (6/8, 9/8, 12/8) the Find BPM search range is 40–80 (the dotted quarter). The tempo detector itself still
   scores duple pulses only (see "Not done yet").
 - Beats differ in weight. In 4/4, beat 1 is strongest, beat 3 next, and beats 2 and 4 are weak. In 3/4,
   only beat 1 is strong.
@@ -40,7 +47,7 @@ reliable enough to compute.
   and a sheet can't show it.
 
 → We snap every change to a **bar line**, or to a **half-bar** (beat 3 in 4/4) only when a line has more chords than bars.
-  3/4 has no strong mid-bar beat, but its bars pair up (a strong bar, then a weak one: hypermeter),
+  3/4 (like every odd meter: 5/4, 7/4, 9/8) has no strong mid-bar beat, but its bars pair up (a strong bar, then a weak one: hypermeter),
   so a 3/4 line is fitted in pairs of bars, as if each pair were one 6/4 bar whose "half-bar" is the
   second bar. The rules in §7 then apply one level up.
 
