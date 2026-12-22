@@ -128,6 +128,9 @@
     "noChordsInText": "No [chords] found in that text.",
     "loadFirst": "Load a song first.",
     "loadingSamples": "Loading piano samples…",
+    "samplesFailed": "Could not load the piano sounds. Check your connection, then press Play again.",
+    "unsupportedLink": "that is not a hopamchuan.com song link",
+    "tooManyRequests": "too many requests, wait a minute and try again",
     "filled": "Filled chords on {n} lines — check them, Undo to revert."
   }
 }

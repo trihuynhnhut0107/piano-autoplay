@@ -11,6 +11,10 @@ export default defineNuxtConfig({
   fonts: {
     defaults: { weights: [400, 500, 600, 700], subsets: ['latin', 'latin-ext', 'vietnamese'] },
   },
+  // the piano samples never change
+  routeRules: {
+    '/salamander/**': { headers: { 'Cache-Control': 'public, max-age=31536000, immutable' } },
+  },
   icon: { serverBundle: 'local' },
   // English + Vietnamese UI. No URL routes in this app, so no locale prefixes; the browser language
   // picks the first locale and the switcher's choice is kept in a cookie.

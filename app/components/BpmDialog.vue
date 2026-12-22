@@ -3,7 +3,7 @@
 import type { SampleHit } from '~/composables/useBpmFinder';
 
 const { query, hits, message, summary, search, detect, detectTop, titleMatches, prefill, apply } = useBpmFinder();
-const { t } = useI18n();
+const { t, te } = useI18n();
 
 const open = defineModel<boolean>('open', { default: false });
 
@@ -50,7 +50,7 @@ function resultText(h: SampleHit): string {
   return h.bpm ? t('bpm.value', { bpm: h.bpm }) : '?';
 }
 function resultDetail(h: SampleHit): string | undefined {
-  if (h.state === 'error') return h.error;
+  if (h.state === 'error') return h.error && te(h.error) ? t(h.error) : h.error;
   if (h.state !== 'done') return undefined;
   const pct = Math.trunc((h.confidence ?? 0) * 100);
   return t('bpm.detail', { pct, list: (h.candidates ?? []).join(' / ') });

@@ -36,7 +36,8 @@ Run the same image locally: `docker build -t piano-autoplay . && docker run --rm
 | Path | What |
 |---|---|
 | `shared/utils/` | Pure logic, no DOM/audio: `chords.ts` (parsing), `timing.ts` (chord lengths), `rounds.ts` (chord rounds: main vs passing chords), `fill.ts` (missing chords), `bpm.ts` (tempo detection). Auto-imported in app + server; `check.ts` tests them. |
-| `server/api/fetch.get.ts` | `/api/fetch?url=` proxy for hopamchuan pages + Apple/Deezer search and previews (they send no CORS headers). Allowlisted hosts only. |
+| `server/api/fetch.get.ts` | `/api/fetch?url=` proxy for hopamchuan pages + Apple/Deezer search and previews (they send no CORS headers). Allowlisted URLs only (`server/utils/proxy.ts`), pages cached for 10 minutes, at most 60 upstream fetches (15 of them previews) per client per minute, and 6 at once per client, 12 in all. The limit trusts `X-Forwarded-For`, so keep the server behind a proxy that sets it (Caddy does). |
+| `public/salamander/` | Piano samples: Salamander Grand Piano by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) (see its `LICENSE.txt`). |
 | `app/composables/` | `useSong` (song state, edits, undo, persistence), `usePiano` (Tone.js playback), `useHopamchuan` (loading songs/versions), `useBpmFinder`. |
 | `app/components/` | `AppHeader` (link input), `PasteDrawer` (lyrics text), `SongHeader` (title, facts, edit tools), `ChordSheet` (sheet + drag & drop), `TransportBar` (fixed player + settings), `BpmDialog`, `EmptyState`. |
 | `i18n/locales/{en,vi}.json` | UI text in English and Vietnamese (`@nuxtjs/i18n`, no URL prefixes; browser language picks the first locale, the EN/VI switch is kept in a cookie). Add a string to both files; `pnpm check` fails if the files' keys differ or the app uses a missing key. Status messages are stored as `{ key, params }` (`formatMessage`) so they re-translate on switch. |

@@ -1,40 +1,40 @@
 // GET /api/fetch?url=... — proxies the few sites the app reads, which send no CORS headers:
 // hopamchuan song pages, Apple Music / Deezer search, and their 30s preview audio.
+// The allowlist, cache and limits are in server/utils/proxy.ts.
 
-// Only these hosts (and their subdomains), so this can't be used as an open proxy.
-const ALLOWED_HOSTS = ['hopamchuan.com', 'itunes.apple.com', 'deezer.com', 'dzcdn.net'];
-const TIMEOUT_MS = 15_000;
-
-function isAllowed(raw: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return false; // not a URL at all
-  }
-  const host = url.hostname;
-  return ['http:', 'https:'].includes(url.protocol) &&
-    ALLOWED_HOSTS.some((a) => host === a || host.endsWith('.' + a));
-}
+const STALLED_MS = 30_000; // drop a client that stops reading, so it can't hold its slot
 
 export default defineEventHandler(async (event) => {
   const target = String(getQuery(event).url ?? '');
   if (!isAllowed(target)) {
-    throw createError({ statusCode: 400, statusMessage: 'Only hopamchuan.com links are supported' });
+    throw createError({ statusCode: 400, statusMessage: 'Only hopamchuan.com song links are supported' });
   }
-  let res: Response;
-  try {
-    res = await fetch(target, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+  let page = readCache(target);
+  if (!page) {
+    // Caddy replaces X-Forwarded-For with the real client address, so it can't be forged.
+    const client = getRequestIP(event, { xForwardedFor: true }) ?? 'unknown';
+    if (!startFetch(client, target)) {
+      throw createError({ statusCode: 429, statusMessage: 'Too many requests' });
+    }
+    const { res } = event.node;
+    const closed = new AbortController();
+    res.once('close', () => { // sent, failed or aborted
+      closed.abort(); // a client that left must not keep a download running outside the limits
+      endFetch(client);
     });
-  } catch (err) {
-    throw createError({ statusCode: 502, statusMessage: `Fetch failed: ${String(err)}` });
+    res.setTimeout(STALLED_MS);
+    try {
+      page = await fetchAllowed(target, closed.signal);
+    } catch (err) {
+      throw createError({ statusCode: 502, statusMessage: `Fetch failed: ${String(err)}` });
+    }
+    writeCache(target, page);
   }
-  // a redirect must not lead the proxy off the allowlist
-  if (!res.ok || !isAllowed(res.url)) {
-    throw createError({ statusCode: 502, statusMessage: `Fetch failed: HTTP ${res.status}` });
-  }
-  setResponseHeader(event, 'Content-Type', res.headers.get('Content-Type') ?? 'application/octet-stream');
-  return new Uint8Array(await res.arrayBuffer());
+  setResponseHeaders(event, {
+    'Content-Type': page.contentType,
+    // Someone else's HTML on our origin: never let it run as a page of ours.
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'X-Content-Type-Options': 'nosniff',
+  });
+  return page.body;
 });
