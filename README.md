@@ -21,6 +21,16 @@ pnpm build       # .output/ — run with: node .output/server/index.mjs
 - ✨ Fill chords: lyric lines with no chords (verse 2, repeated chorus) get the chords of the matching chorded lines/section (docs/chord-timing.md §9). Undo-able.
 - 🎯 Find BPM: detects tempo from Apple Music + Deezer 30s previews, cross-checks them, and uses the site's rhythm tag to pick half/double time.
 
+## Deploy
+
+Live at https://autoplay.caxau.space, on the VM managed by the `caxau-infra` repo. The server needs no env vars or secrets.
+
+1. Merge a pull request to `main` (the Validate workflow must pass).
+2. Here: Actions → **Build image** on `main` (pushes `ghcr.io/trihuynhnhut0107/piano-autoplay`).
+3. In `caxau-infra`: Actions → **Deploy** with project `piano-autoplay`, service `web`, tag `latest` (or `rollback`).
+
+Run the same image locally: `docker build -t piano-autoplay . && docker run --rm -p 3000:3000 piano-autoplay`
+
 ## Layout
 
 | Path | What |

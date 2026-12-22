@@ -1,0 +1,9 @@
+.git
+.github
+.nuxt
+.output
+.tgrep
+node_modules
+docs
+.env
+.env.*

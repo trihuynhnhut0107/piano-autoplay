@@ -2,6 +2,7 @@
   "name": "piano-autoplay",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@12.25.1",
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev",

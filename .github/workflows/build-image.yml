@@ -1,0 +1,81 @@
+name: Build image
+
+# Copy of trihuynhnhut0107/caxau-infra templates/build-image.yml: keep them identical.
+# Builds this repo's Dockerfile for linux/amd64 and pushes ghcr.io/<owner>/<repo>:<sha>
+# (plus :latest from main). Deploy it with caxau-infra's "Deploy" workflow.
+# Per-repo settings: repository variable BUILD_ARGS (one KEY=value per line, optional).
+on:
+  workflow_dispatch:
+    inputs:
+      skip_ci_check:
+        description: Build even if Validate has not passed for this commit
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+  actions: read
+  pull-requests: read
+
+concurrency:
+  group: build-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - name: Require a green Validate run for this commit
+        if: ${{ !inputs.skip_ci_check }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          passed() {
+            [ "$(gh run list -R "$REPO" -w validate.yml -c "$1" -s success -L 1 --json databaseId -q length)" != 0 ]
+          }
+          # Validate runs on pull requests; a merge commit has no run of its own, so
+          # accept the head of the pull request it came from.
+          pr_head=$(gh api "repos/$REPO/commits/$SHA/pulls" -q '.[0].head.sha // empty')
+          if passed "$SHA" || { [ -n "$pr_head" ] && passed "$pr_head"; }; then exit 0; fi
+          echo "::error::Validate has not passed for $SHA. Open a pull request, or rerun with skip_ci_check."
+          exit 1
+
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}${{ github.ref == 'refs/heads/main' && format(',{0}:latest', env.IMAGE) || '' }}
+          build-args: ${{ vars.BUILD_ARGS }}
+          # Layer cache in GitHub's Actions cache: unchanged dependencies are not rebuilt.
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        run: |
+          {
+            echo "Built \`$IMAGE:$GITHUB_SHA\`."
+            echo "Deploy: caxau-infra → Actions → Deploy → tag \`$GITHUB_SHA\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Private GHCR storage is limited on the free plan.
+      - name: Keep the newest 10 versions
+        continue-on-error: true
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: ${{ github.event.repository.name }}
+          package-type: container
+          min-versions-to-keep: 10
