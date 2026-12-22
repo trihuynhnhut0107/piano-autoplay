@@ -97,7 +97,17 @@ function reparse(value: string) {
   idx.value = clampIdx(idx.value);
 }
 
+// Loads overlap when links are opened quickly: only the newest may replace the song.
+let latestLoad = 0;
+const startLoad = () => ++latestLoad;
+const isLatestLoad = (load: number) => load === latestLoad;
+
+let textReplaced = false; // the lyrics box was emptied or pasted over: it's another song now
+
 function loadText(value: string, songTitle = '', songMeta: SongMeta = EMPTY_META) {
+  startLoad(); // a link still loading must not overwrite this text
+  textReplaced = false;
+  history.value = []; // undo steps belong to the previous song
   text.value = value;
   title.value = songTitle;
   meta.value = { ...songMeta };
@@ -106,6 +116,18 @@ function loadText(value: string, songTitle = '', songMeta: SongMeta = EMPTY_META
   meterChoice.value = 'auto'; // a time signature picked by hand belonged to the previous song
   songLength.value = 0; // so did the recording
   // the song header already shows title, key and chord count
+  status.value = song.value.chords.length ? null : { key: 'status.noChordsInText' };
+}
+
+/** Note that the lyrics box now holds a different song, not an edit of the loaded one. */
+function markTextReplaced() {
+  textReplaced = true;
+}
+
+/** Use the lyrics box: an edited song keeps its title, singer and settings, a new one resets them. */
+function useText() {
+  if (textReplaced) return loadText(text.value);
+  reparse(text.value);
   status.value = song.value.chords.length ? null : { key: 'status.noChordsInText' };
 }
 
@@ -151,6 +173,7 @@ function editableLines(): Segment[][] {
 // Live preview while typing in the lyrics box.
 let parseTimer: ReturnType<typeof setTimeout> | undefined;
 function onTextInput() {
+  if (!text.value.trim()) markTextReplaced();
   clearTimeout(parseTimer);
   parseTimer = setTimeout(() => reparse(text.value), LIVE_PARSE_MS);
 }
@@ -166,13 +189,18 @@ interface Saved {
   meta?: SongMeta;
   transpose?: number;
   bpm?: number;
+  songLength?: number;
+  timing?: Timing;
+  style?: Style;
+  meterChoice?: Meter | 'auto';
 }
 
 function persist() {
-  watch([text, url, title, meta, transpose, bpm], () => {
+  watch([text, url, title, meta, transpose, bpm, songLength, timing, style, meterChoice], () => {
     const saved: Saved = {
       text: text.value, url: url.value, title: title.value, meta: meta.value,
-      transpose: transpose.value, bpm: bpm.value,
+      transpose: transpose.value, bpm: bpm.value, songLength: songLength.value,
+      timing: timing.value, style: style.value, meterChoice: meterChoice.value,
     };
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(saved));
@@ -195,6 +223,11 @@ function restore(): string {
     transpose.value = saved.transpose ?? 0;
     if (saved.bpm) bpm.value = saved.bpm;
     loadText(saved.text, saved.title, saved.meta);
+    // after loadText, which resets the length and time signature
+    songLength.value = saved.songLength ?? 0;
+    meterChoice.value = saved.meterChoice ?? 'auto';
+    timing.value = saved.timing ?? 'auto';
+    style.value = saved.style ?? 'block';
   }
   persist();
   return url.value;
@@ -204,7 +237,8 @@ export function useSong() {
   return {
     text, url, title, meta, song, idx, transpose, bpm, songLength, fromLength, timing, style, meterChoice, meter, autoAdvance, editing,
     history, status, scrollRequest, beats, missingLines,
-    chordAt, loadText, reparse, commitText, commitLines, undo, go, fill, editableLines,
+    chordAt, loadText, startLoad, isLatestLoad, markTextReplaced, useText,
+    reparse, commitText, commitLines, undo, go, fill, editableLines,
     onTextInput, restore,
   };
 }

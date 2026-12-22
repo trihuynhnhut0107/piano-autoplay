@@ -128,6 +128,9 @@
     "noChordsInText": "Không tìm thấy [hợp âm] nào trong lời này.",
     "loadFirst": "Hãy tải một bài hát trước.",
     "loadingSamples": "Đang tải âm thanh piano…",
+    "samplesFailed": "Không tải được âm thanh piano. Hãy kiểm tra kết nối rồi bấm Phát lại.",
+    "unsupportedLink": "đó không phải là link bài hát trên hopamchuan.com",
+    "tooManyRequests": "quá nhiều yêu cầu, hãy đợi một phút rồi thử lại",
     "filled": "Đã điền hợp âm cho {n} dòng — hãy kiểm tra lại, bấm Hoàn tác để trả lại như cũ."
   }
 }

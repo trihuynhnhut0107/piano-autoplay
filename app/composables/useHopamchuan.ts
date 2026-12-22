@@ -7,13 +7,20 @@ export interface SongVersion {
 
 const versions = ref<SongVersion[]>([]);
 let versionsOf = ''; // song id the versions list belongs to
+let versionsRequest = 0; // the newest request; answers to older ones are dropped
+
+// i18n keys for the proxy's own answers
+const PROXY_ERRORS: Record<number, string> = {
+  400: 'status.unsupportedLink',
+  404: 'status.serverMissing', // the page was opened without the Nuxt server (no /api/fetch)
+  429: 'status.tooManyRequests',
+};
 
 /** Fetch a page through the proxy (the site sends no CORS headers). */
 export async function proxied(url: string): Promise<Response> {
   const res = await fetch('/api/fetch?url=' + encodeURIComponent(url));
   if (!res.ok) {
-    // 404: the page was opened without the Nuxt server (no /api/fetch)
-    throw new Error(res.status === 404 ? 'status.serverMissing' : res.statusText || `HTTP ${res.status}`);
+    throw new Error(PROXY_ERRORS[res.status] ?? (res.statusText || `HTTP ${res.status}`));
   }
   return res;
 }
@@ -24,10 +31,12 @@ async function getPage(url: string): Promise<Document> {
 }
 
 async function loadUrl(url: string) {
-  const { loadText, status } = useSong();
+  const { loadText, startLoad, isLatestLoad, status } = useSong();
+  const load = startLoad();
   status.value = { key: 'status.fetching' };
   try {
     const doc = await getPage(url);
+    if (!isLatestLoad(load)) return;
     const lines = [...doc.querySelectorAll('#song-lyric .chord_lyric_line')].map((d) => d.textContent ?? '');
     if (!lines.length) throw new Error('status.noChordsOnPage');
     const titleEl = doc.querySelector('#song-title > span') ?? doc.querySelector('#song-title');
@@ -36,6 +45,7 @@ async function loadUrl(url: string) {
     const rhythm = doc.querySelector<HTMLElement>('[data-rhythm]')?.dataset.rhythm ?? '';
     loadText(lines.join('\n'), titleEl?.textContent?.trim() ?? '', { singer, rhythm });
   } catch (err) {
+    if (!isLatestLoad(load)) return;
     const message = err instanceof Error ? err.message : String(err);
     // our own failures carry an i18n key; anything else is shown as the server/browser said it
     const reason = message.startsWith('status.')
@@ -56,6 +66,7 @@ function versionLabel(a: HTMLAnchorElement): string {
 
 /** hopamchuan lists every version of a song at /song/all/<id>/<slug>. */
 async function loadVersions(url: string) {
+  const request = ++versionsRequest;
   const m = /hopamchuan\.com\/song\/(\d+)\/([^/?#]+)/.exec(url);
   if (!m) {
     versions.value = [];
@@ -66,6 +77,7 @@ async function loadVersions(url: string) {
   if (versionsOf === id) return; // same song, list already loaded
   try {
     const doc = await getPage(`https://hopamchuan.com/song/all/${id}/${slug}`);
+    if (request !== versionsRequest) return;
     const seen = new Set<string>();
     const list: SongVersion[] = [];
     for (const a of doc.querySelectorAll<HTMLAnchorElement>(`.list-item-white a.link[href*="/song/${id}/"]`)) {
@@ -78,7 +90,8 @@ async function loadVersions(url: string) {
     versions.value = list;
     versionsOf = id;
   } catch {
-    versions.value = []; // the list is optional: the song itself already loaded
+    // the list is optional: the song itself already loaded
+    if (request === versionsRequest) versions.value = [];
   }
 }
 

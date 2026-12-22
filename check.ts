@@ -1,6 +1,7 @@
 // Run: pnpm check (plain node, TypeScript types are stripped)
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
+import { endFetch, fetchAllowed, isAllowed, readCache, startFetch, writeCache } from './server/utils/proxy.ts';
 import { detectBpm } from './shared/utils/bpm.ts';
 import { addBreakBar, bassFifth, parseChord, parseSong, snapToWordGap, songText, voicing } from './shared/utils/chords.ts';
 import type { Segment } from './shared/utils/chords.ts';
@@ -180,6 +181,79 @@ assert.equal(snapToWordGap('trái tim', 7), 8);  // 'ti|m' -> end
   for (let t = 0; t < 20; t += 60 / 90) for (let k = 0; k < 800; k++) x[Math.floor(t * sr) + k] += Math.sin(k / 6) * Math.exp(-k / 150);
   assert.equal(detectBpm(x, sr).bpm, 90);
   assert.equal(detectBpm(x, sr, { min: 120, max: 240 }).bpm, 180); // range picks double-time
+}
+// proxy: only song pages, the two searches and their previews
+{
+  const song = 'https://hopamchuan.com/song/282/xe-dap';
+  for (const url of [song, 'https://www.hopamchuan.com/song/282/xe-dap', 'https://itunes.apple.com/search?term=a',
+    'https://api.deezer.com/search?q=a', 'https://audio-ssl.itunes.apple.com/a.m4a', 'https://cdnt-preview.dzcdn.net/a.mp3']) {
+    assert.ok(isAllowed(url), url);
+  }
+  for (const url of ['nope', 'https://hopamchuan.com/', 'https://hopamchuan.com/song/../login', 'https://hopamchuan.com:22/song/1',
+    'https://evilhopamchuan.com/song/1', 'https://hopamchuan.com.evil.com/song/1', 'https://hopamchuan.com@evil.com/song/1',
+    'file:///song/1', 'https://itunes.apple.com/lookup?id=1']) {
+    assert.ok(!isAllowed(url), url);
+  }
+
+  const { signal } = new AbortController();
+  const realFetch = globalThis.fetch;
+  const fetched: string[] = [];
+  const answers: Record<string, () => Response> = {
+    'https://www.hopamchuan.com/song/1': () => new Response(null, { status: 301, headers: { Location: song } }),
+    [song]: () => new Response('lyrics', { headers: { 'Content-Type': 'text/html' } }),
+    'https://hopamchuan.com/song/away': () => new Response(null, { status: 302, headers: { Location: 'http://127.0.0.1/' } }),
+    'https://hopamchuan.com/song/loop': () => new Response(null, { status: 302, headers: { Location: '/song/loop' } }),
+    'https://hopamchuan.com/song/huge': () => new Response(new Uint8Array(2_000_001)),
+    'https://hopamchuan.com/song/gone': () => new Response('', { status: 404 }),
+  };
+  const signals: (AbortSignal | null | undefined)[] = [];
+  globalThis.fetch = async (input, init) => {
+    fetched.push(String(input));
+    signals.push(init?.signal);
+    return answers[String(input)]?.() ?? new Response('unexpected');
+  };
+  try {
+    const { body } = await fetchAllowed('https://www.hopamchuan.com/song/1', signal);
+    assert.equal(new TextDecoder().decode(body), 'lyrics');
+    await assert.rejects(fetchAllowed('https://hopamchuan.com/song/away', signal), /not allowed/);
+    assert.ok(!fetched.includes('http://127.0.0.1/'), 'must not request a redirect target off the allowlist');
+    await assert.rejects(fetchAllowed('https://hopamchuan.com/song/loop', signal), /too many redirects/);
+    await assert.rejects(fetchAllowed('https://hopamchuan.com/song/huge', signal), /too large/);
+    await assert.rejects(fetchAllowed('https://hopamchuan.com/song/gone', signal), /HTTP 404/);
+    await fetchAllowed(song, AbortSignal.abort());
+    assert.ok(signals.at(-1)?.aborted, 'the upstream fetch must stop with the client');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  const page = { body: new Uint8Array([1]), contentType: 'text/html' };
+  for (let i = 0; i <= 50; i++) writeCache(`page${i}`, page);
+  assert.equal(readCache('page0'), undefined); // the 51st page pushed out the oldest
+  assert.deepEqual(readCache('page50')?.body, page.body);
+  writeCache('preview', { ...page, contentType: 'audio/mpeg' });
+  assert.equal(readCache('preview'), undefined);
+
+  // one fetch at a time: 60 a minute, of which 15 previews
+  const preview = 'https://cdnt-preview.dzcdn.net/a.mp3';
+  const fetchOnce = (client: string, url: string) => {
+    const ok = startFetch(client, url);
+    if (ok) endFetch(client);
+    return ok;
+  };
+  for (let i = 0; i < 60; i++) assert.ok(fetchOnce('pages', song));
+  assert.ok(!fetchOnce('pages', song));
+  for (let i = 0; i < 15; i++) assert.ok(fetchOnce('audio', preview));
+  assert.ok(!fetchOnce('audio', preview));
+  assert.ok(fetchOnce('audio', song), 'the preview limit must not block songs');
+
+  // at once: 6 per client, 12 in all, and a finished one frees its place
+  for (const client of ['a', 'b']) {
+    for (let i = 0; i < 6; i++) assert.ok(startFetch(client, song));
+  }
+  assert.ok(!startFetch('c', song));
+  endFetch('a');
+  assert.ok(!startFetch('b', song));
+  assert.ok(startFetch('c', song));
 }
 // i18n: en and vi have the same keys, and every literal key the app uses exists
 {

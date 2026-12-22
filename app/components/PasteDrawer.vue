@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Lyrics-with-[chords] editor. Docks left on wide screens (song stays visible), overlays on small ones.
-const { text, loadText, onTextInput } = useSong();
+const { text, useText, markTextReplaced, onTextInput } = useSong();
 const { t } = useI18n();
 
 const open = defineModel<boolean>('open', { default: false });
@@ -15,6 +15,12 @@ const bookmarklet = computed(() => 'javascript:' + encodeURIComponent(
 
 const box = ref<HTMLTextAreaElement>();
 watch(open, (isOpen) => isOpen && nextTick(() => box.value?.focus()));
+
+// Pasting over everything (or into an empty box) brings in another song.
+function onPaste() {
+  const el = box.value;
+  if (el && el.selectionEnd - el.selectionStart === el.value.length) markTextReplaced();
+}
 
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape') open.value = false;
@@ -47,8 +53,9 @@ function onKeyDown(e: KeyboardEvent) {
       spellcheck="false"
       placeholder="[G] Ngày thay [C/G] đêm, vội [G] trôi giấc [D/F#] mơ êm [Em7] đềm"
       @input="onTextInput"
+      @paste="onPaste"
     />
-    <button class="btn btn-primary" type="button" @click="loadText(text)">
+    <button class="btn btn-primary" type="button" @click="useText">
       <Icon name="lucide:check" aria-hidden="true" />
       {{ t('drawer.use') }}
     </button>

@@ -3,7 +3,7 @@ import * as Tone from 'tone';
 import type { Chord } from '#shared/utils/chords';
 import type { Meter } from '#shared/utils/timing';
 
-const SAMPLE_BASE = 'https://tonejs.github.io/audio/salamander/';
+const SAMPLE_BASE = '/salamander/'; // self-hosted, see public/salamander/LICENSE.txt
 const ROLL = 0.006; // seconds between notes of a pressed chord: tiny strum; 0 = all at once
 const TAP_SECONDS = 0.25; // a press shorter than this rings for one beat instead of stopping
 // Transport ticks per beat: a sixth of a beat ('16t') serves both 2 eighths (x/4) and 3 (x/8).
@@ -136,10 +136,25 @@ function setupTransport() {
   }, '16t');
 }
 
-async function ensureLoaded() {
-  if (Tone.getContext().state !== 'running') await Tone.start();
-  getPiano();
-  await Tone.loaded();
+/** Unlocks audio and loads the samples; on failure says so and returns false (try again = retry). */
+async function ensureLoaded(): Promise<boolean> {
+  const { status } = useSong();
+  status.value = { key: 'status.loadingSamples' };
+  try {
+    if (Tone.getContext().state !== 'running') await Tone.start();
+    getPiano();
+    await Tone.loaded();
+    // a sample that failed before this call is no longer awaited by Tone.loaded()
+    if (!getPiano().loaded) throw new Error('piano samples missing');
+  } catch (err) {
+    console.error('Piano samples failed to load', err);
+    piano?.dispose();
+    piano = null; // the next attempt downloads them again
+    status.value = { key: 'status.samplesFailed' };
+    return false;
+  }
+  status.value = null;
+  return true;
 }
 
 async function togglePlay() {
@@ -154,9 +169,7 @@ async function togglePlay() {
     return;
   }
   setupTransport();
-  status.value = { key: 'status.loadingSamples' };
-  await ensureLoaded();
-  status.value = null;
+  if (!await ensureLoaded()) return;
   moveTo(idx.value);
   // like a drummer's sticks: one bar of taps before the first chord (4 in 4/4 and 12/8, 3 in 3/4)
   const { beatsPerBar, subdivision } = METERS[meter.value];
@@ -177,7 +190,9 @@ async function press(i: number) {
   release();
   const id = ++pressId;
   // Only the very first press awaits (audio unlock + sample download); after that it's immediate.
-  if (Tone.getContext().state !== 'running' || !getPiano().loaded) await ensureLoaded();
+  if (Tone.getContext().state !== 'running' || !getPiano().loaded) {
+    if (!await ensureLoaded()) return;
+  }
   if (id !== pressId) return; // let go (or pressed another) while loading
   const { bass, tones } = voicing(c);
   const notes = [bass, ...tones].map(note);
